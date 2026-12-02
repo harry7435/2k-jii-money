@@ -927,3 +927,32 @@ export async function getSavingsHistory(
   if (error) throw error;
   return (data ?? []) as Transaction[];
 }
+
+// ─── 푸시 구독 ───────────────────────────────────────────────────────────────
+
+/** 같은 endpoint가 다른 계정 소유면 RPC가 호출자 소유로 옮긴다 */
+export async function savePushSubscription(sub: {
+  endpoint: string;
+  p256dh: string;
+  auth: string;
+}): Promise<void> {
+  const supabase = createClient();
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  const { error } = await (supabase as any).rpc("save_push_subscription", {
+    p_endpoint: sub.endpoint,
+    p_p256dh: sub.p256dh,
+    p_auth: sub.auth,
+  });
+  if (error) throw error;
+}
+
+/** RLS가 본인 행만 허용하므로 endpoint만으로 지운다 */
+export async function deletePushSubscription(endpoint: string): Promise<void> {
+  const supabase = createClient();
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  const { error } = await (supabase as any)
+    .from("push_subscriptions")
+    .delete()
+    .eq("endpoint", endpoint);
+  if (error) throw error;
+}

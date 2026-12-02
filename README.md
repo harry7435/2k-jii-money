@@ -62,7 +62,28 @@ pnpm install
 ```
 NEXT_PUBLIC_SUPABASE_URL=https://xxxx.supabase.co
 NEXT_PUBLIC_SUPABASE_ANON_KEY=eyJ...
+
+# 푸시 알림 (선택 — 없으면 알림만 동작하지 않음)
+NEXT_PUBLIC_VAPID_PUBLIC_KEY=...
+VAPID_PRIVATE_KEY=...
+VAPID_SUBJECT=mailto:you@example.com
+SUPABASE_SERVICE_ROLE_KEY=eyJ...
+PUSH_DISPATCH_SECRET=임의의-긴-문자열
 ```
+
+### 푸시 알림 설정
+
+1. VAPID 키 생성: `pnpm dlx web-push generate-vapid-keys` → 위 `NEXT_PUBLIC_VAPID_PUBLIC_KEY`·`VAPID_PRIVATE_KEY`
+2. 같은 값들을 Vercel 프로젝트 환경변수에도 등록
+3. Supabase SQL Editor에서 Vault 등록 (시크릿은 `PUSH_DISPATCH_SECRET`과 같은 값):
+   ```sql
+   select vault.create_secret('https://<배포 도메인>/api/push/dispatch', 'push_dispatch_url');
+   select vault.create_secret('<PUSH_DISPATCH_SECRET 값>', 'push_dispatch_secret');
+   ```
+4. `supabase/migrations/006_push_notifications.sql` 적용 (`pg_cron`·`pg_net` 확장을 함께 켠다)
+
+VAPID 키를 바꾸면 기존 구독은 발송 때 403으로 실패하고, 404/410처럼 자동 정리되지 않는다.
+사용자가 설정에서 알림을 껐다 다시 켜거나, SQL Editor에서 `delete from push_subscriptions;`로 비워야 한다.
 
 ```bash
 pnpm dev:web   # http://localhost:3000

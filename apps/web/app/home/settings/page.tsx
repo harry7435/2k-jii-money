@@ -39,6 +39,9 @@ import {
   getCategoryIdsWithDescendants,
 } from "@/src/lib/utils/categoryUtils";
 import { StartupTimingSection } from "@/src/components/settings/StartupTimingSection";
+import { PushNotificationSection } from "@/src/components/settings/PushNotificationSection";
+import { disablePush } from "@/src/lib/push/client";
+import { TRANSACTION_DERIVED_QUERY_KEYS } from "@/src/lib/constants/queryKeys";
 import { SettingsSkeleton } from "@/src/components/skeletons/SettingsSkeleton";
 import type { PaymentSource } from "@2k-jii-money/supabase-types";
 
@@ -109,13 +112,7 @@ export default function SettingsPage() {
       qc.invalidateQueries({ queryKey: ["categories", familyId] });
       // 카테고리를 지우면 연결된 거래·예산도 DB에서 함께 지워진다.
       // 다른 탭이 지워진 내역을 캐시에서 계속 보여주지 않도록 같이 무효화한다.
-      for (const key of [
-        "transactions",
-        "summary",
-        "transactionHistory",
-        "savingsHistory",
-        "budgets",
-      ]) {
+      for (const key of [...TRANSACTION_DERIVED_QUERY_KEYS, "budgets"]) {
         qc.invalidateQueries({ queryKey: [key, familyId] });
       }
     },
@@ -246,6 +243,9 @@ export default function SettingsPage() {
   }
 
   async function handleSignOut() {
+    // 세션이 있어야 DB 구독 행을 지울 수 있으므로 signOut 전에 한다.
+    // 실패해도 로그아웃은 막지 않는다 — 남은 행은 다음 계정이 앱을 열 때 재동기화로 그 계정 소유가 되거나, 404/410 정리로 지워진다.
+    await disablePush().catch(() => {});
     const supabase = createClient();
     await supabase.auth.signOut();
     clear();
@@ -788,6 +788,7 @@ export default function SettingsPage() {
         </button>
       </div>
 
+      <PushNotificationSection />
       <StartupTimingSection />
 
       {/* 데이터 초기화 / 로그아웃 */}

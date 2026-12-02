@@ -56,6 +56,14 @@ explain (analyze, buffers) select * from transactions where date >= '2026-10-01'
 - 12개월 이상 또는 가족 단위 대량 조회는 `.range(0, N)`을 명시 (예: `.range(0, 19999)`)
 - 테스트(소량 데이터)에선 안 걸리고 운영에서만 터지는 종류라 작성 시 의식적으로 점검
 
+## Realtime
+
+`app/home/layout.tsx`가 `useTransactionsRealtime(familyId)`(`src/lib/realtime/`)로 `transactions` 변경을 구독하고,
+`TRANSACTION_DERIVED_QUERY_KEYS`(`src/lib/constants/queryKeys.ts`)를 무효화한다. 페이로드는 쓰지 않는다.
+
+- DELETE 이벤트는 Supabase가 필터·RLS를 적용하지 않고 기본 키만 보낸다. 다른 가족의 삭제에도 무효화가 일어나지만 무해하다. 페이로드 내용을 화면에 쓰지 말 것
+- 거래에서 파생된 쿼리를 새로 만들면 `TRANSACTION_DERIVED_QUERY_KEYS`에 추가한다 — 설정의 데이터 초기화도 이 목록을 쓴다
+
 ## 인증과 RLS
 
 인증은 Supabase Auth(이메일 + 비밀번호). `members.user_id`가 `auth.users`와 1:1로 연결된다.
@@ -86,6 +94,28 @@ CREATE POLICY "own family data" ON {table_name} FOR ALL TO authenticated
 - 반드시 `SET search_path = public, pg_temp`를 붙인다. 없으면 호출자가 `search_path`를 조작해 내부 테이블 참조를 가로챌 수 있다
 - `gen_random_bytes` 등 pgcrypto 함수를 쓰면 `extensions`도 search_path에 넣어야 한다 (Supabase는 pgcrypto를 `extensions` 스키마에 설치)
 - `REVOKE EXECUTE ... FROM public` 후 `authenticated`에만 `GRANT EXECUTE`
+
+### service role 클라이언트
+
+`src/lib/supabase/admin.ts`의 `createAdminClient()`는 RLS를 우회한다. **`app/api/push/dispatch/route.ts`에서만 쓴다.**
+`import "server-only"`로 클라이언트 번들 유입을 빌드에서 막는다. 새 용도가 생기면 RPC로 해결할 수 없는지 먼저 본다.
+
+### 푸시 발송 경로
+
+`pg_cron`(1분) → `dispatch_push_batches()` → `pg_net` → `POST /api/push/dispatch` (`x-push-secret`).
+라우트 로직은 `src/lib/push/dispatch.ts`의 순수 함수로 두고 의존성을 주입해 테스트한다.
+endpoint는 사용자가 저장한 값이라 `isAllowedPushEndpoint`로 주요 푸시 서비스 호스트만 허용한다(SSRF 방지) —
+새 브라우저의 푸시 서비스가 막히면 여기에 호스트를 추가한다.
+
+### 푸시 구독 (클라이언트)
+
+- 설정 화면 `PushNotificationSection` → `src/lib/push/client.ts`의 `enablePush`/`disablePush`. 판정 로직은 `support.ts`(순수, 테스트 있음)
+- `enablePush`는 클릭 핸들러에서 바로 부른다. `Notification.requestPermission()` 앞에 다른 `await`를 두면 iOS에서 권한 창이 뜨지 않는다
+- iOS는 홈 화면에 추가한 앱(16.4+)에서만 푸시가 된다. 사파리 탭에서는 `PushManager`가 없다
+- `public/sw.js`는 푸시 전용이다. `proxy.ts` matcher에서 제외해 둔다 — 가드를 타면 `/welcome` HTML이 내려가 등록이 깨진다
+- `NEXT_PUBLIC_VAPID_PUBLIC_KEY`가 없으면 `not-configured`로 토글을 막는다(`hasVapidKey`). 권한만 받고 나중에 실패하는 것을 피한다
+- 앱을 열면 `app/home/layout.tsx`가 3초 뒤 `resyncPushSubscription()`을 멤버당 한 번 부른다. 로그아웃 없이 계정이 바뀐 기기의 구독 행을 현재 계정 소유로 옮긴다(RPC 멱등). 첫 화면 동시 요청과 겹치지 않게 늦춘다
+- 로그아웃 시 `disablePush()`를 `signOut()` **전에** 부른다. 세션이 있어야 본인 구독 행을 지울 수 있다
 
 ### 라우트 가드
 
