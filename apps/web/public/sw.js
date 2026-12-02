@@ -1,6 +1,11 @@
 // 푸시 전용 최소 service worker. 오프라인 캐시는 하지 않는다.
 // 페이로드: { title, body, url } — app/api/push/dispatch/route.ts 참조
 
+// 등록 직후 이 SW가 이미 열린 창을 제어하도록 한다. 아니면 그 창은 navigate()가 거부된다.
+self.addEventListener("activate", (event) => {
+  event.waitUntil(self.clients.claim());
+});
+
 self.addEventListener("push", (event) => {
   let data = {};
   try {
@@ -36,8 +41,13 @@ self.addEventListener("notificationclick", (event) => {
       for (const client of windows) {
         if (new URL(client.url).origin === self.location.origin) {
           await client.focus();
-          if ("navigate" in client) await client.navigate(url);
-          return;
+          try {
+            await client.navigate(url);
+            return;
+          } catch {
+            // 이 SW가 제어하지 않는 창은 navigate가 거부된다 — 새 창으로 연다
+            break;
+          }
         }
       }
       await self.clients.openWindow(url);
