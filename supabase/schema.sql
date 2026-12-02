@@ -535,6 +535,13 @@ SELECT cron.schedule(
   $$SELECT public.dispatch_push_batches()$$
 );
 
+-- 1분마다 도는 작업이라 cron.job_run_details가 하루 1,440행씩 쌓인다. 3일치만 남긴다
+SELECT cron.schedule(
+  'push-dispatch-log-cleanup',
+  '0 3 * * *',
+  $$DELETE FROM cron.job_run_details WHERE end_time < now() - interval '3 days'$$
+);
+
 -- ─── 실시간 구독 ────────────────────────────────────────────────────────────
 
 ALTER PUBLICATION supabase_realtime ADD TABLE transactions;
