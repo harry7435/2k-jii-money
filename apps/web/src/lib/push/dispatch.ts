@@ -1,11 +1,21 @@
 import { timingSafeEqual } from "node:crypto";
+import { formatCurrency } from "@/src/lib/utils/formatters";
 
-/** collect_push_batches()가 돌려주는 한 행. pg_net이 JSON으로 보낸다. */
-export type PushBatch = {
+export type PushItem = {
+  type: "income" | "expense" | "savings";
+  amount: number;
+  /** "중분류 > 소분류" 또는 "중분류". 카테고리를 못 찾으면 null */
+  category: string | null;
+};
+
+/** notify_push_on_transaction_insert() 트리거가 INSERT 문 하나당 입력자별로 보내는 한 건 */
+export type PushEvent = {
   family_id: string;
   member_id: string;
   nickname: string;
   count: number;
+  /** count가 1일 때만 있다 */
+  item: PushItem | null;
 };
 
 export type PushSubscriptionRow = {
@@ -18,13 +28,23 @@ export type PushSubscriptionRow = {
 
 export type PushPayload = { title: string; body: string; url: string };
 
-/** 푸시 내용은 Apple·Google 서버를 거친다. 금액·메모·카테고리는 넣지 않는다. */
-export function buildPushPayload(batch: PushBatch): PushPayload {
-  return {
-    title: "우리집 가계부",
-    body: `${batch.nickname}님이 내역 ${batch.count}건을 추가했어요`,
-    url: "/home/transactions",
-  };
+function itemLabel(item: PushItem): string {
+  if (item.type === "income") return "수입";
+  if (item.type === "expense") return "지출";
+  return item.amount < 0 ? "저축 인출" : "저축";
+}
+
+/**
+ * Web Push 페이로드는 종단간 암호화(RFC 8291)라 푸시 서비스는 내용을 못 본다.
+ * 다만 잠금 화면에는 그대로 뜨므로 분류·금액까지만 넣고 메모는 넣지 않는다.
+ */
+export function buildPushPayload(event: PushEvent): PushPayload {
+  const { item } = event;
+  const body =
+    event.count === 1 && item
+      ? `${event.nickname} · ${itemLabel(item)} ${formatCurrency(Math.abs(item.amount))}${item.category ? ` · ${item.category}` : ""}`
+      : `${event.nickname}님이 내역 ${event.count}건을 추가했어요`;
+  return { title: "우리집 가계부", body, url: "/home/transactions" };
 }
 
 /** web-push의 WebPushError.statusCode가 404·410이면 브라우저가 구독을 없앤 것이다. */
@@ -75,25 +95,56 @@ export function isAuthorizedDispatch(
   return a.length === b.length && timingSafeEqual(a, b);
 }
 
-export function parseBatches(body: unknown): PushBatch[] | null {
+const ITEM_TYPES = ["income", "expense", "savings"];
+
+function parseItem(item: unknown): PushItem | null | undefined {
+  if (item === null || item === undefined) return null;
+  if (typeof item !== "object") return undefined;
+  const i = item as Record<string, unknown>;
+  if (
+    typeof i.type !== "string" ||
+    !ITEM_TYPES.includes(i.type) ||
+    typeof i.amount !== "number" ||
+    !Number.isFinite(i.amount) ||
+    !(i.category === null || typeof i.category === "string")
+  ) {
+    return undefined;
+  }
+  return item as PushItem;
+}
+
+export function parseEvents(body: unknown): PushEvent[] | null {
   if (typeof body !== "object" || body === null) return null;
-  const batches = (body as { batches?: unknown }).batches;
-  if (!Array.isArray(batches)) return null;
-  const valid = batches.every(
-    (b) =>
-      typeof b === "object" &&
-      b !== null &&
-      typeof b.family_id === "string" &&
-      typeof b.member_id === "string" &&
-      typeof b.nickname === "string" &&
-      typeof b.count === "number",
-  );
-  return valid ? (batches as PushBatch[]) : null;
+  const events = (body as { events?: unknown }).events;
+  if (!Array.isArray(events)) return null;
+  const parsed: PushEvent[] = [];
+  for (const e of events) {
+    if (
+      typeof e !== "object" ||
+      e === null ||
+      typeof e.family_id !== "string" ||
+      typeof e.member_id !== "string" ||
+      typeof e.nickname !== "string" ||
+      typeof e.count !== "number"
+    ) {
+      return null;
+    }
+    const item = parseItem(e.item);
+    if (item === undefined) return null;
+    parsed.push({
+      family_id: e.family_id,
+      member_id: e.member_id,
+      nickname: e.nickname,
+      count: e.count,
+      item,
+    });
+  }
+  return parsed;
 }
 
 export type DispatchDeps = {
   /** 같은 가족에서 입력자를 뺀 멤버의 구독 */
-  fetchRecipients(batch: PushBatch): Promise<PushSubscriptionRow[]>;
+  fetchRecipients(event: PushEvent): Promise<PushSubscriptionRow[]>;
   send(sub: PushSubscriptionRow, payload: PushPayload): Promise<void>;
   deleteSubscription(id: string): Promise<void>;
   logError(message: string, err: unknown): void;
@@ -102,30 +153,30 @@ export type DispatchDeps = {
 export type DispatchResult = { sent: number; removed: number; failed: number };
 
 /**
- * 재시도하지 않는다 — DB 쪽 커서가 이미 옮겨졌다. 한 구독·한 묶음의 실패가
+ * 재시도하지 않는다 — pg_net은 응답과 무관하게 한 번만 보낸다. 한 구독·한 이벤트의 실패가
  * 나머지 발송을 막지 않게 각각 따로 잡는다.
  */
-export async function dispatchBatches(
-  batches: PushBatch[],
+export async function dispatchEvents(
+  events: PushEvent[],
   deps: DispatchDeps,
 ): Promise<DispatchResult> {
   const result: DispatchResult = { sent: 0, removed: 0, failed: 0 };
 
-  for (const batch of batches) {
+  for (const event of events) {
     let recipients: PushSubscriptionRow[];
     try {
-      recipients = await deps.fetchRecipients(batch);
+      recipients = await deps.fetchRecipients(event);
     } catch (err) {
       deps.logError(
-        `recipients query failed for family ${batch.family_id}`,
+        `recipients query failed for family ${event.family_id}`,
         err,
       );
       continue;
     }
 
-    const payload = buildPushPayload(batch);
+    const payload = buildPushPayload(event);
     // 쿼리에서도 거르지만, 입력자 본인에게 가는 일은 여기서 한 번 더 막는다
-    const targets = recipients.filter((s) => s.member_id !== batch.member_id);
+    const targets = recipients.filter((s) => s.member_id !== event.member_id);
 
     await Promise.all(
       targets.map(async (sub) => {

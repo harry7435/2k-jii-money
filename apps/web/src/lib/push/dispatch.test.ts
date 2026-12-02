@@ -1,22 +1,33 @@
 import { describe, expect, it, vi } from "vitest";
 import {
   buildPushPayload,
-  dispatchBatches,
+  dispatchEvents,
   isAllowedPushEndpoint,
   isAuthorizedDispatch,
   isExpiredSubscriptionError,
-  parseBatches,
+  parseEvents,
   type DispatchDeps,
-  type PushBatch,
+  type PushEvent,
   type PushSubscriptionRow,
 } from "./dispatch";
 
-const batch: PushBatch = {
+const batch: PushEvent = {
   family_id: "fam-1",
   member_id: "actor",
   nickname: "지이",
   count: 3,
+  item: null,
 };
+
+const single = (
+  type: "income" | "expense" | "savings",
+  amount: number,
+  category: string | null,
+): PushEvent => ({
+  ...batch,
+  count: 1,
+  item: { type, amount, category },
+});
 
 const sub = (id: string, member_id = "other"): PushSubscriptionRow => ({
   id,
@@ -37,12 +48,48 @@ function makeDeps(overrides: Partial<DispatchDeps> = {}): DispatchDeps {
 }
 
 describe("buildPushPayload", () => {
-  it("닉네임과 건수만 담는다", () => {
+  it("여러 건이면 건수만 담는다", () => {
     expect(buildPushPayload(batch)).toEqual({
       title: "우리집 가계부",
       body: "지이님이 내역 3건을 추가했어요",
       url: "/home/transactions",
     });
+  });
+
+  it("지출은 소분류까지 보여준다", () => {
+    expect(
+      buildPushPayload(single("expense", 12000, "식비 > 함께외식")).body,
+    ).toBe("지이 · 지출 12,000원 · 식비 > 함께외식");
+  });
+
+  it("수입은 중분류를 보여준다", () => {
+    expect(buildPushPayload(single("income", 3000000, "급여")).body).toBe(
+      "지이 · 수입 3,000,000원 · 급여",
+    );
+  });
+
+  it("저축 인출은 절댓값과 함께 표시한다", () => {
+    expect(buildPushPayload(single("savings", -50000, "적금")).body).toBe(
+      "지이 · 저축 인출 50,000원 · 적금",
+    );
+  });
+
+  it("저축 입금", () => {
+    expect(buildPushPayload(single("savings", 50000, "적금")).body).toBe(
+      "지이 · 저축 50,000원 · 적금",
+    );
+  });
+
+  it("카테고리가 없으면 끝에 구분점을 붙이지 않는다", () => {
+    expect(buildPushPayload(single("expense", 12000, null)).body).toBe(
+      "지이 · 지출 12,000원",
+    );
+  });
+
+  it("메모 같은 필드는 담지 않는다", () => {
+    expect(Object.keys(buildPushPayload(single("expense", 1, "a"))).sort()).toEqual(
+      ["body", "title", "url"],
+    );
   });
 });
 
@@ -103,25 +150,57 @@ describe("isAuthorizedDispatch", () => {
   });
 });
 
-describe("parseBatches", () => {
+describe("parseEvents", () => {
   it("올바른 body를 받아들인다", () => {
-    expect(parseBatches({ batches: [batch] })).toEqual([batch]);
+    const one = single("expense", 12000, "식비");
+    expect(parseEvents({ events: [batch, one] })).toEqual([batch, one]);
+  });
+
+  it("item이 없으면 null로 맞춘다", () => {
+    const { item: _item, ...rest } = batch;
+    void _item;
+    expect(parseEvents({ events: [rest] })).toEqual([batch]);
+  });
+
+  it("category가 null인 item을 받아들인다", () => {
+    const one = single("expense", 1, null);
+    expect(parseEvents({ events: [one] })).toEqual([one]);
   });
 
   it("형식이 틀리면 null", () => {
-    expect(parseBatches(null)).toBeNull();
-    expect(parseBatches({})).toBeNull();
-    expect(parseBatches({ batches: [{ ...batch, count: "3" }] })).toBeNull();
+    expect(parseEvents(null)).toBeNull();
+    expect(parseEvents({})).toBeNull();
+    expect(parseEvents({ batches: [batch] })).toBeNull();
+    expect(parseEvents({ events: [{ ...batch, count: "3" }] })).toBeNull();
     expect(
-      parseBatches({ batches: [{ ...batch, nickname: undefined }] }),
+      parseEvents({ events: [{ ...batch, nickname: undefined }] }),
+    ).toBeNull();
+    expect(
+      parseEvents({
+        events: [{ ...batch, item: { type: "x", amount: 1, category: null } }],
+      }),
+    ).toBeNull();
+    expect(
+      parseEvents({
+        events: [
+          { ...batch, item: { type: "expense", amount: "1", category: null } },
+        ],
+      }),
+    ).toBeNull();
+    expect(
+      parseEvents({
+        events: [
+          { ...batch, item: { type: "expense", amount: 1, category: 5 } },
+        ],
+      }),
     ).toBeNull();
   });
 });
 
-describe("dispatchBatches", () => {
+describe("dispatchEvents", () => {
   it("받는 사람에게 페이로드를 보낸다", async () => {
     const deps = makeDeps();
-    const result = await dispatchBatches([batch], deps);
+    const result = await dispatchEvents([batch], deps);
     expect(deps.fetchRecipients).toHaveBeenCalledWith(batch);
     expect(deps.send).toHaveBeenCalledWith(sub("s1"), buildPushPayload(batch));
     expect(result).toEqual({ sent: 1, removed: 0, failed: 0 });
@@ -131,7 +210,7 @@ describe("dispatchBatches", () => {
     const deps = makeDeps({
       fetchRecipients: vi.fn(async () => [sub("mine", "actor"), sub("s1")]),
     });
-    const result = await dispatchBatches([batch], deps);
+    const result = await dispatchEvents([batch], deps);
     expect(deps.send).toHaveBeenCalledTimes(1);
     expect(deps.send).toHaveBeenCalledWith(sub("s1"), expect.anything());
     expect(result.sent).toBe(1);
@@ -142,7 +221,7 @@ describe("dispatchBatches", () => {
     const deps = makeDeps({
       fetchRecipients: vi.fn(async () => [bad, sub("s1")]),
     });
-    const result = await dispatchBatches([batch], deps);
+    const result = await dispatchEvents([batch], deps);
     expect(deps.send).toHaveBeenCalledTimes(1);
     expect(result).toEqual({ sent: 1, removed: 0, failed: 1 });
   });
@@ -155,7 +234,7 @@ describe("dispatchBatches", () => {
       fetchRecipients: vi.fn(async () => [sub("gone"), sub("s1")]),
       send,
     });
-    const result = await dispatchBatches([batch], deps);
+    const result = await dispatchEvents([batch], deps);
     expect(deps.deleteSubscription).toHaveBeenCalledWith("gone");
     expect(result).toEqual({ sent: 1, removed: 1, failed: 0 });
   });
@@ -168,7 +247,7 @@ describe("dispatchBatches", () => {
       fetchRecipients: vi.fn(async () => [sub("flaky"), sub("s1")]),
       send,
     });
-    const result = await dispatchBatches([batch], deps);
+    const result = await dispatchEvents([batch], deps);
     expect(deps.deleteSubscription).not.toHaveBeenCalled();
     expect(deps.logError).toHaveBeenCalled();
     expect(result).toEqual({ sent: 1, removed: 0, failed: 1 });
@@ -184,20 +263,20 @@ describe("dispatchBatches", () => {
         throw new Error("db down");
       }),
     });
-    const result = await dispatchBatches([batch], deps);
+    const result = await dispatchEvents([batch], deps);
     expect(deps.logError).toHaveBeenCalled();
     expect(result).toEqual({ sent: 1, removed: 0, failed: 1 });
   });
 
-  it("한 묶음의 조회가 실패해도 다음 묶음은 보낸다", async () => {
-    const other: PushBatch = { ...batch, family_id: "fam-2" };
+  it("한 이벤트의 조회가 실패해도 다음 이벤트는 보낸다", async () => {
+    const other: PushEvent = { ...batch, family_id: "fam-2" };
     const deps = makeDeps({
-      fetchRecipients: vi.fn(async (b: PushBatch) => {
+      fetchRecipients: vi.fn(async (b: PushEvent) => {
         if (b.family_id === "fam-1") throw new Error("query failed");
         return [sub("s2")];
       }),
     });
-    const result = await dispatchBatches([batch, other], deps);
+    const result = await dispatchEvents([batch, other], deps);
     expect(deps.send).toHaveBeenCalledTimes(1);
     expect(deps.logError).toHaveBeenCalled();
     expect(result.sent).toBe(1);
