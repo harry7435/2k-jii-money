@@ -366,7 +366,6 @@ $$;
 
 -- ─── 푸시 알림 ──────────────────────────────────────────────────────────────
 
-CREATE EXTENSION IF NOT EXISTS pg_cron;
 CREATE EXTENSION IF NOT EXISTS pg_net WITH SCHEMA extensions;
 
 -- ─── 기기별 푸시 구독 ───────────────────────────────────────────────────────
@@ -429,64 +428,10 @@ $$;
 REVOKE EXECUTE ON FUNCTION save_push_subscription(text, text, text) FROM public, anon;
 GRANT EXECUTE ON FUNCTION save_push_subscription(text, text, text) TO authenticated;
 
--- ─── 묶음 발송 ──────────────────────────────────────────────────────────────
--- 입력자별로 "이 시각까지 추가된 거래는 알림 완료"를 기록한다.
--- transactions.member_id가 곧 입력자라 대기열 테이블·트리거 없이 묶음을 계산한다.
-CREATE TABLE push_notify_cursor (
-  member_id UUID PRIMARY KEY REFERENCES members(id) ON DELETE CASCADE,
-  last_notified_at TIMESTAMPTZ NOT NULL
-);
-ALTER TABLE push_notify_cursor ENABLE ROW LEVEL SECURITY;
-REVOKE ALL ON push_notify_cursor FROM anon, authenticated;
-
--- 묶음 계산이 입력자별 created_at 범위를 훑는다
-CREATE INDEX IF NOT EXISTS idx_transactions_member_created
-  ON transactions(member_id, created_at);
-
--- 마지막 추가가 2분 이상 지난 입력자별 묶음을 돌려주고 커서를 옮긴다.
--- 2분 이상 묵은 거래만 다루므로 커서를 옮기는 순간 새로 들어오는 거래와 겹치지 않는다.
-CREATE OR REPLACE FUNCTION collect_push_batches()
-RETURNS TABLE (family_id uuid, member_id uuid, nickname text, count integer)
-  LANGUAGE plpgsql
-  SECURITY DEFINER
-  SET search_path = public, pg_temp
-AS $$
-#variable_conflict use_column
-BEGIN
-  -- 커서가 없는 멤버(기능 도입 직후·신규 가입)는 지금부터 센다.
-  -- 그래야 과거 거래 전체가 한꺼번에 알림으로 나가지 않는다.
-  INSERT INTO push_notify_cursor (member_id, last_notified_at)
-  SELECT m.id, now() FROM members m
-  ON CONFLICT (member_id) DO NOTHING;
-
-  RETURN QUERY
-  WITH pending AS (
-    SELECT t.member_id,
-           t.family_id,
-           count(*)::integer AS cnt,
-           max(t.created_at) AS last_at
-    FROM transactions t
-    JOIN push_notify_cursor c ON c.member_id = t.member_id
-    WHERE t.created_at > c.last_notified_at
-    GROUP BY t.member_id, t.family_id
-    HAVING max(t.created_at) <= now() - interval '2 minutes'
-  ),
-  moved AS (
-    UPDATE push_notify_cursor c
-    SET last_notified_at = p.last_at
-    FROM pending p
-    WHERE c.member_id = p.member_id
-    RETURNING c.member_id
-  )
-  SELECT p.family_id, p.member_id, m.nickname::text, p.cnt
-  FROM pending p
-  JOIN moved mv ON mv.member_id = p.member_id
-  JOIN members m ON m.id = p.member_id;
-END;
-$$;
-
--- pg_cron이 1분마다 부른다. Vault 값이 없으면 커서를 건드리지 않고 끝낸다.
-CREATE OR REPLACE FUNCTION dispatch_push_batches() RETURNS void
+-- ─── 즉시 발송 트리거 ───────────────────────────────────────────────────────
+-- 문장 단위 트리거: 한 INSERT 문(샘플 데이터 일괄 입력 등)은 입력자별로 알림 하나로 묶인다.
+-- pg_net은 커밋 후에만 요청을 보내므로 롤백된 INSERT는 알림도 나가지 않는다.
+CREATE OR REPLACE FUNCTION notify_push_on_transaction_insert() RETURNS trigger
   LANGUAGE plpgsql
   SECURITY DEFINER
   SET search_path = public, pg_temp
@@ -494,53 +439,74 @@ AS $$
 DECLARE
   v_url text;
   v_secret text;
-  v_batches jsonb;
+  v_events jsonb;
 BEGIN
-  SELECT decrypted_secret INTO v_url
-    FROM vault.decrypted_secrets WHERE name = 'push_dispatch_url';
-  SELECT decrypted_secret INTO v_secret
-    FROM vault.decrypted_secrets WHERE name = 'push_dispatch_secret';
-  IF v_url IS NULL OR v_secret IS NULL THEN
-    RAISE WARNING 'push dispatch: vault secrets missing';
-    RETURN;
-  END IF;
+  -- 알림 실패가 거래 저장을 막으면 안 된다. 어떤 오류든 경고만 남기고 넘어간다.
+  BEGIN
+    SELECT decrypted_secret INTO v_url
+      FROM vault.decrypted_secrets WHERE name = 'push_dispatch_url';
+    SELECT decrypted_secret INTO v_secret
+      FROM vault.decrypted_secrets WHERE name = 'push_dispatch_secret';
+    IF v_url IS NULL OR v_secret IS NULL THEN
+      RETURN NULL;
+    END IF;
 
-  SELECT coalesce(jsonb_agg(to_jsonb(b)), '[]'::jsonb)
-    INTO v_batches
-    FROM collect_push_batches() b;
-  IF jsonb_array_length(v_batches) = 0 THEN
-    RETURN;
-  END IF;
+    WITH grouped AS (
+      SELECT n.family_id, n.member_id, count(*)::integer AS cnt, min(n.id::text) AS one_id
+      FROM new_rows n
+      GROUP BY n.family_id, n.member_id
+    )
+    SELECT coalesce(jsonb_agg(jsonb_build_object(
+      'family_id', g.family_id,
+      'member_id', g.member_id,
+      'nickname', m.nickname,
+      'count', g.cnt,
+      'item', CASE WHEN g.cnt = 1 THEN jsonb_build_object(
+        'type', t.type,
+        'amount', t.amount,
+        -- 대분류(수입/지출/저축)는 type으로 이미 드러나므로 중분류부터 쓴다
+        'category', CASE
+          WHEN c.level = 3 THEN p.name || ' > ' || c.name
+          WHEN c.level = 2 THEN c.name
+          ELSE NULL
+        END
+      ) END
+    )), '[]'::jsonb)
+    INTO v_events
+    FROM grouped g
+    JOIN members m ON m.id = g.member_id
+    LEFT JOIN new_rows t ON t.id::text = g.one_id
+    LEFT JOIN categories c ON c.id = t.category_id
+    LEFT JOIN categories p ON p.id = c.parent_id;
 
-  -- 재시도하지 않는다. 커서는 이미 옮겨졌으므로 실패하면 그 알림은 빠진다.
-  PERFORM net.http_post(
-    url := v_url,
-    body := jsonb_build_object('batches', v_batches),
-    headers := jsonb_build_object(
-      'Content-Type', 'application/json',
-      'x-push-secret', v_secret
-    ),
-    timeout_milliseconds := 10000
-  );
+    IF jsonb_array_length(v_events) = 0 THEN
+      RETURN NULL;
+    END IF;
+
+    PERFORM net.http_post(
+      url := v_url,
+      body := jsonb_build_object('events', v_events),
+      headers := jsonb_build_object(
+        'Content-Type', 'application/json',
+        'x-push-secret', v_secret
+      ),
+      timeout_milliseconds := 10000
+    );
+  EXCEPTION WHEN OTHERS THEN
+    RAISE WARNING 'push notify failed: %', SQLERRM;
+  END;
+  RETURN NULL;
 END;
 $$;
 
-REVOKE EXECUTE ON FUNCTION collect_push_batches() FROM public, anon, authenticated;
-REVOKE EXECUTE ON FUNCTION dispatch_push_batches() FROM public, anon, authenticated;
+REVOKE EXECUTE ON FUNCTION notify_push_on_transaction_insert() FROM public, anon, authenticated;
 
--- 같은 이름으로 다시 부르면 기존 작업을 갱신한다
-SELECT cron.schedule(
-  'push-dispatch',
-  '* * * * *',
-  $$SELECT public.dispatch_push_batches()$$
-);
-
--- 1분마다 도는 작업이라 cron.job_run_details가 하루 1,440행씩 쌓인다. 3일치만 남긴다
-SELECT cron.schedule(
-  'push-dispatch-log-cleanup',
-  '0 3 * * *',
-  $$DELETE FROM cron.job_run_details WHERE end_time < now() - interval '3 days'$$
-);
+DROP TRIGGER IF EXISTS transactions_push_notify ON transactions;
+CREATE TRIGGER transactions_push_notify
+  AFTER INSERT ON transactions
+  REFERENCING NEW TABLE AS new_rows
+  FOR EACH STATEMENT
+  EXECUTE FUNCTION notify_push_on_transaction_insert();
 
 -- ─── 실시간 구독 ────────────────────────────────────────────────────────────
 
