@@ -80,7 +80,7 @@ PUSH_DISPATCH_SECRET=임의의-긴-문자열
    select vault.create_secret('https://<배포 도메인>/api/push/dispatch', 'push_dispatch_url');
    select vault.create_secret('<PUSH_DISPATCH_SECRET 값>', 'push_dispatch_secret');
    ```
-4. `supabase/migrations/006_push_notifications.sql` 적용 (`pg_cron`·`pg_net` 확장을 함께 켠다)
+4. `supabase/migrations/006_push_notifications.sql`, 이어서 `007_push_immediate.sql` 적용 (`pg_cron`·`pg_net` 확장을 함께 켠다). 기존 프로젝트라면 새 앱을 먼저 배포한 뒤 007을 적용한다
 
 VAPID 키를 바꾸면 기존 구독은 발송 때 403으로 실패하고, 404/410처럼 자동 정리되지 않는다.
 사용자가 설정에서 알림을 껐다 다시 켜거나, SQL Editor에서 `delete from push_subscriptions;`로 비워야 한다.
