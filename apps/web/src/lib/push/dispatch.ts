@@ -43,6 +43,14 @@ const ALLOWED_PUSH_HOSTS = [
   /(^|\.)notify\.windows\.com$/, // Edge(Windows)
 ];
 
+function safeHostname(endpoint: string): string {
+  try {
+    return new URL(endpoint).hostname;
+  } catch {
+    return "invalid url";
+  }
+}
+
 export function isAllowedPushEndpoint(endpoint: string): boolean {
   let url: URL;
   try {
@@ -122,9 +130,10 @@ export async function dispatchBatches(
     await Promise.all(
       targets.map(async (sub) => {
         if (!isAllowedPushEndpoint(sub.endpoint)) {
+          // endpoint는 그 자체로 발송 권한을 가진 URL이라 로그에는 호스트만 남긴다
           deps.logError(
             `blocked endpoint for subscription ${sub.id}`,
-            sub.endpoint,
+            safeHostname(sub.endpoint),
           );
           result.failed++;
           return;

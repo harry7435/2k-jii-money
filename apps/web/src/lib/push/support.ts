@@ -6,10 +6,16 @@ export type PushEnv = {
   /** 홈 화면에 추가한 앱으로 실행 중인지 */
   isStandalone: boolean;
   permission: NotificationPermission | "unsupported";
+  /** NEXT_PUBLIC_VAPID_PUBLIC_KEY가 빌드에 들어 있는지 */
+  hasVapidKey: boolean;
 };
 
 export type PushSupportState =
-  "ios-needs-install" | "unsupported" | "denied" | "available";
+  | "ios-needs-install"
+  | "not-configured"
+  | "unsupported"
+  | "denied"
+  | "available";
 
 /**
  * iOS 판정이 먼저다. iOS 사파리 탭에는 PushManager가 아예 없어서, 순서를 바꾸면
@@ -17,6 +23,8 @@ export type PushSupportState =
  */
 export function getPushSupportState(env: PushEnv): PushSupportState {
   if (env.isIOS && !env.isStandalone) return "ios-needs-install";
+  // 키가 없으면 권한만 받고 나중에 실패하므로, 켜기 전에 막는다
+  if (!env.hasVapidKey) return "not-configured";
   if (!env.hasServiceWorker || !env.hasPushManager || !env.hasNotification) {
     return "unsupported";
   }

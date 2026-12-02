@@ -15,6 +15,7 @@ import {
 const NOTICE: Record<Exclude<PushSupportState, "available">, string> = {
   "ios-needs-install":
     "홈 화면에 추가한 앱에서 켤 수 있어요. 사파리 공유 버튼 → '홈 화면에 추가'",
+  "not-configured": "알림 기능이 아직 준비되지 않았어요",
   unsupported: "이 브라우저는 알림을 지원하지 않아요",
   denied:
     "알림이 차단되어 있어요. 브라우저 설정에서 이 사이트의 알림을 허용해 주세요",

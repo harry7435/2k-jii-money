@@ -12,6 +12,7 @@ const desktopChrome: PushEnv = {
   isIOS: false,
   isStandalone: false,
   permission: "default",
+  hasVapidKey: true,
 };
 
 describe("getPushSupportState", () => {
@@ -49,6 +50,23 @@ describe("getPushSupportState", () => {
         isIOS: true,
         isStandalone: false,
         permission: "unsupported",
+        hasVapidKey: true,
+      }),
+    ).toBe("ios-needs-install");
+  });
+
+  it("VAPID 공개키가 없으면 not-configured", () => {
+    expect(
+      getPushSupportState({ ...desktopChrome, hasVapidKey: false }),
+    ).toBe("not-configured");
+  });
+
+  it("iOS 사파리 탭은 키가 없어도 설치 안내가 먼저다", () => {
+    expect(
+      getPushSupportState({
+        ...desktopChrome,
+        isIOS: true,
+        hasVapidKey: false,
       }),
     ).toBe("ios-needs-install");
   });

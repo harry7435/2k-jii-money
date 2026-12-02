@@ -2,6 +2,9 @@
 // 페이로드: { title, body, url } — app/api/push/dispatch/route.ts 참조
 
 // 등록 직후 이 SW가 이미 열린 창을 제어하도록 한다. 아니면 그 창은 navigate()가 거부된다.
+// 갱신된 SW가 열린 PWA 창이 모두 닫힐 때까지 기다리지 않고 바로 교체되게 한다.
+self.addEventListener("install", () => self.skipWaiting());
+
 self.addEventListener("activate", (event) => {
   event.waitUntil(self.clients.claim());
 });

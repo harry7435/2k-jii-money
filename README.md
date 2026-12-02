@@ -82,6 +82,9 @@ PUSH_DISPATCH_SECRET=임의의-긴-문자열
    ```
 4. `supabase/migrations/006_push_notifications.sql` 적용 (`pg_cron`·`pg_net` 확장을 함께 켠다)
 
+VAPID 키를 바꾸면 기존 구독은 발송 때 403으로 실패하고, 404/410처럼 자동 정리되지 않는다.
+사용자가 설정에서 알림을 껐다 다시 켜거나, SQL Editor에서 `delete from push_subscriptions;`로 비워야 한다.
+
 ```bash
 pnpm dev:web   # http://localhost:3000
 ```

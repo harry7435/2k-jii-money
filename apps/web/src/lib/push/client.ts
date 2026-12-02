@@ -21,6 +21,7 @@ export function readPushEnv(): PushEnv {
     isIOS,
     isStandalone,
     permission: hasNotification ? Notification.permission : "unsupported",
+    hasVapidKey: !!process.env.NEXT_PUBLIC_VAPID_PUBLIC_KEY,
   };
 }
 
@@ -28,6 +29,25 @@ export async function getExistingSubscription(): Promise<PushSubscription | null
   if (!("serviceWorker" in navigator)) return null;
   const reg = await navigator.serviceWorker.getRegistration("/");
   return reg ? reg.pushManager.getSubscription() : null;
+}
+
+function saveSubscription(sub: PushSubscription): Promise<void> {
+  const { keys } = sub.toJSON();
+  return savePushSubscription({
+    endpoint: sub.endpoint,
+    p256dh: keys?.p256dh ?? "",
+    auth: keys?.auth ?? "",
+  });
+}
+
+/**
+ * 앱을 열 때 브라우저 구독을 현재 계정 소유로 다시 저장한다. 로그아웃 없이 계정이 바뀐 기기
+ * (세션 만료, 쿠키 삭제 등)에서 이전 계정 가족의 알림이 계속 오는 것을 막는다.
+ * RPC가 멱등이고 소유자를 호출자로 옮긴다. 구독이 없으면 아무것도 하지 않는다.
+ */
+export async function resyncPushSubscription(): Promise<void> {
+  const sub = await getExistingSubscription();
+  if (sub) await saveSubscription(sub);
 }
 
 /**
@@ -50,13 +70,8 @@ export async function enablePush(): Promise<"enabled" | "denied"> {
       applicationServerKey: urlBase64ToUint8Array(vapidKey),
     }));
 
-  const { keys } = sub.toJSON();
   try {
-    await savePushSubscription({
-      endpoint: sub.endpoint,
-      p256dh: keys?.p256dh ?? "",
-      auth: keys?.auth ?? "",
-    });
+    await saveSubscription(sub);
   } catch (err) {
     // DB에 없는데 브라우저만 구독된 상태로 남으면 토글이 "켜짐"으로 보이지만 알림은 안 온다
     await sub.unsubscribe().catch(() => {});

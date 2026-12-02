@@ -21,10 +21,15 @@ export function useTransactionsRealtime(familyId: string | undefined) {
     if (!familyId) return;
     const supabase = createClient();
 
+    // 여러 행을 한 번에 넣으면 이벤트가 행마다 와서 취소·재조회가 겹친다. 마지막 이벤트 뒤에 한 번만 한다
+    let timer: ReturnType<typeof setTimeout> | undefined;
     const invalidate = () => {
-      for (const key of TRANSACTION_DERIVED_QUERY_KEYS) {
-        qc.invalidateQueries({ queryKey: [key, familyId] });
-      }
+      clearTimeout(timer);
+      timer = setTimeout(() => {
+        for (const key of TRANSACTION_DERIVED_QUERY_KEYS) {
+          qc.invalidateQueries({ queryKey: [key, familyId] });
+        }
+      }, 300);
     };
     const filter = `family_id=eq.${familyId}`;
 
@@ -48,6 +53,7 @@ export function useTransactionsRealtime(familyId: string | undefined) {
       .subscribe();
 
     return () => {
+      clearTimeout(timer);
       supabase.removeChannel(channel);
     };
   }, [familyId, qc]);

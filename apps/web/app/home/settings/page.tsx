@@ -244,7 +244,7 @@ export default function SettingsPage() {
 
   async function handleSignOut() {
     // 세션이 있어야 DB 구독 행을 지울 수 있으므로 signOut 전에 한다.
-    // 실패해도 로그아웃은 막지 않는다 — 남은 행은 다음 발송 때 다른 계정 소유로 옮겨지거나 만료로 지워진다.
+    // 실패해도 로그아웃은 막지 않는다 — 남은 행은 다음 계정이 앱을 열 때 재동기화로 그 계정 소유가 되거나, 404/410 정리로 지워진다.
     await disablePush().catch(() => {});
     const supabase = createClient();
     await supabase.auth.signOut();

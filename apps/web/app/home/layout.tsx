@@ -4,6 +4,7 @@ import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect } from "react";
+import { resyncPushSubscription } from "@/src/lib/push/client";
 import { Ssgoi } from "@ssgoi/react";
 import { SsgoiRouteBoundary } from "@ssgoi/react/nextjs";
 import { useFamilyStore } from "@/src/lib/store/familyStore";
@@ -42,6 +43,17 @@ export default function HomeLayout({
 
   // 앱을 열어 둔 동안 다른 가족의 거래 변경을 바로 반영한다
   useTransactionsRealtime(membership?.family.id);
+
+  // 이 기기의 푸시 구독을 현재 계정 소유로 맞춘다(계정이 바뀐 기기 대비). 멤버당 한 번.
+  // 첫 화면이 Supabase 요청을 동시에 여러 개 보내고 동시 요청은 서로 느려지므로(supabase.md) 늦춰서 보낸다
+  const memberId = membership?.member.id;
+  useEffect(() => {
+    if (!memberId) return;
+    const timer = setTimeout(() => {
+      resyncPushSubscription().catch(() => {});
+    }, 3000);
+    return () => clearTimeout(timer);
+  }, [memberId]);
 
   // 시작 시간 기록용: 셸의 첫 클라이언트 effect 시점을 hydration 완료로 본다
   useEffect(() => {

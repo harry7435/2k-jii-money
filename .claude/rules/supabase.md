@@ -113,6 +113,8 @@ endpoint는 사용자가 저장한 값이라 `isAllowedPushEndpoint`로 주요 �
 - `enablePush`는 클릭 핸들러에서 바로 부른다. `Notification.requestPermission()` 앞에 다른 `await`를 두면 iOS에서 권한 창이 뜨지 않는다
 - iOS는 홈 화면에 추가한 앱(16.4+)에서만 푸시가 된다. 사파리 탭에서는 `PushManager`가 없다
 - `public/sw.js`는 푸시 전용이다. `proxy.ts` matcher에서 제외해 둔다 — 가드를 타면 `/welcome` HTML이 내려가 등록이 깨진다
+- `NEXT_PUBLIC_VAPID_PUBLIC_KEY`가 없으면 `not-configured`로 토글을 막는다(`hasVapidKey`). 권한만 받고 나중에 실패하는 것을 피한다
+- 앱을 열면 `app/home/layout.tsx`가 3초 뒤 `resyncPushSubscription()`을 멤버당 한 번 부른다. 로그아웃 없이 계정이 바뀐 기기의 구독 행을 현재 계정 소유로 옮긴다(RPC 멱등). 첫 화면 동시 요청과 겹치지 않게 늦춘다
 - 로그아웃 시 `disablePush()`를 `signOut()` **전에** 부른다. 세션이 있어야 본인 구독 행을 지울 수 있다
 
 ### 라우트 가드
