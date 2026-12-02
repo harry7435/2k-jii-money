@@ -87,6 +87,18 @@ CREATE POLICY "own family data" ON {table_name} FOR ALL TO authenticated
 - `gen_random_bytes` 등 pgcrypto 함수를 쓰면 `extensions`도 search_path에 넣어야 한다 (Supabase는 pgcrypto를 `extensions` 스키마에 설치)
 - `REVOKE EXECUTE ... FROM public` 후 `authenticated`에만 `GRANT EXECUTE`
 
+### service role 클라이언트
+
+`src/lib/supabase/admin.ts`의 `createAdminClient()`는 RLS를 우회한다. **`app/api/push/dispatch/route.ts`에서만 쓴다.**
+`import "server-only"`로 클라이언트 번들 유입을 빌드에서 막는다. 새 용도가 생기면 RPC로 해결할 수 없는지 먼저 본다.
+
+### 푸시 발송 경로
+
+`pg_cron`(1분) → `dispatch_push_batches()` → `pg_net` → `POST /api/push/dispatch` (`x-push-secret`).
+라우트 로직은 `src/lib/push/dispatch.ts`의 순수 함수로 두고 의존성을 주입해 테스트한다.
+endpoint는 사용자가 저장한 값이라 `isAllowedPushEndpoint`로 주요 푸시 서비스 호스트만 허용한다(SSRF 방지) —
+새 브라우저의 푸시 서비스가 막히면 여기에 호스트를 추가한다.
+
 ### 라우트 가드
 
 `apps/web/proxy.ts`에서 처리한다. 세션 검증은 반드시 `getUser()`를 쓴다 — `getSession()`은 쿠키를 그대로 믿으므로 인가 판단에 쓰면 안 된다.
