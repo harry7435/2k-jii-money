@@ -99,6 +99,14 @@ CREATE POLICY "own family data" ON {table_name} FOR ALL TO authenticated
 endpoint는 사용자가 저장한 값이라 `isAllowedPushEndpoint`로 주요 푸시 서비스 호스트만 허용한다(SSRF 방지) —
 새 브라우저의 푸시 서비스가 막히면 여기에 호스트를 추가한다.
 
+### 푸시 구독 (클라이언트)
+
+- 설정 화면 `PushNotificationSection` → `src/lib/push/client.ts`의 `enablePush`/`disablePush`. 판정 로직은 `support.ts`(순수, 테스트 있음)
+- `enablePush`는 클릭 핸들러에서 바로 부른다. `Notification.requestPermission()` 앞에 다른 `await`를 두면 iOS에서 권한 창이 뜨지 않는다
+- iOS는 홈 화면에 추가한 앱(16.4+)에서만 푸시가 된다. 사파리 탭에서는 `PushManager`가 없다
+- `public/sw.js`는 푸시 전용이다. `proxy.ts` matcher에서 제외해 둔다 — 가드를 타면 `/welcome` HTML이 내려가 등록이 깨진다
+- 로그아웃 시 `disablePush()`를 `signOut()` **전에** 부른다. 세션이 있어야 본인 구독 행을 지울 수 있다
+
 ### 라우트 가드
 
 `apps/web/proxy.ts`에서 처리한다. 세션 검증은 반드시 `getUser()`를 쓴다 — `getSession()`은 쿠키를 그대로 믿으므로 인가 판단에 쓰면 안 된다.

@@ -39,6 +39,8 @@ import {
   getCategoryIdsWithDescendants,
 } from "@/src/lib/utils/categoryUtils";
 import { StartupTimingSection } from "@/src/components/settings/StartupTimingSection";
+import { PushNotificationSection } from "@/src/components/settings/PushNotificationSection";
+import { disablePush } from "@/src/lib/push/client";
 import { SettingsSkeleton } from "@/src/components/skeletons/SettingsSkeleton";
 import type { PaymentSource } from "@2k-jii-money/supabase-types";
 
@@ -246,6 +248,9 @@ export default function SettingsPage() {
   }
 
   async function handleSignOut() {
+    // 세션이 있어야 DB 구독 행을 지울 수 있으므로 signOut 전에 한다.
+    // 실패해도 로그아웃은 막지 않는다 — 남은 행은 다음 발송 때 다른 계정 소유로 옮겨지거나 만료로 지워진다.
+    await disablePush().catch(() => {});
     const supabase = createClient();
     await supabase.auth.signOut();
     clear();
@@ -788,6 +793,7 @@ export default function SettingsPage() {
         </button>
       </div>
 
+      <PushNotificationSection />
       <StartupTimingSection />
 
       {/* 데이터 초기화 / 로그아웃 */}

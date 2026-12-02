@@ -117,7 +117,9 @@ export const config = {
      *   API 라우트는 각자 인가를 책임진다.
      * - manifest.webmanifest — 브라우저가 쿠키 없이 가져오므로, 가드를 타면 /welcome으로
      *   리다이렉트되어 PWA 아이콘·이름이 적용되지 않는다
+     * - sw.js — service worker 스크립트. 브라우저가 백그라운드에서 갱신 확인할 때도 받아야 하고,
+     *   가드를 타면 /welcome HTML이 내려가 등록이 실패한다
      */
-    "/((?!api|_next/static|_next/image|favicon.ico|manifest.webmanifest|.*\\.(?:svg|png|jpg|jpeg|gif|webp)$).*)",
+    "/((?!api|_next/static|_next/image|favicon.ico|manifest.webmanifest|sw\\.js|.*\\.(?:svg|png|jpg|jpeg|gif|webp)$).*)",
   ],
 };
