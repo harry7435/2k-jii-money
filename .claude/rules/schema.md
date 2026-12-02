@@ -36,7 +36,7 @@
 | `reset_family_data()`                    | 거래·예산·자산·월별메모 전체 삭제          |
 | `save_push_subscription(p_endpoint, p_p256dh, p_auth)` | 푸시 구독 저장. 같은 endpoint면 호출자 소유로 옮긴다 |
 
-`collect_push_batches()`·`dispatch_push_batches()`도 `SECURITY DEFINER`지만 `pg_cron` 전용이라 어떤 역할에도 `EXECUTE`를 주지 않는다.
+`notify_push_on_transaction_insert()`도 `SECURITY DEFINER`지만 `transactions` 트리거 전용이라 어떤 역할에도 `EXECUTE`를 주지 않는다.
 
 설계 근거는 `docs/superpowers/specs/2026-08-05-web-auth-rls-design.md` 참조.
 
@@ -73,17 +73,10 @@
 저장은 `save_push_subscription` RPC 전담(같은 브라우저에서 계정을 바꾸면 endpoint가 같아 소유자를 옮겨야 하는데,
 클라이언트 upsert는 RLS에 막힌다).
 
-## push_notify_cursor 테이블
-
-`(member_id PK, last_notified_at)`. 입력자별로 어디까지 알렸는지 기록한다. 클라이언트 권한 없음.
-`collect_push_batches()`가 마지막 추가 후 2분 지난 묶음을 골라 커서를 옮긴다. 커서가 없는 멤버는 `now()`로
-시작해 과거 거래가 한꺼번에 알림으로 나가지 않는다.
-
-### 묶음 발송 수동 검증 (SQL Editor)
+### 즉시 발송 수동 검증 (SQL Editor)
 
 SQL Editor에서 여러 문장을 실행하면 마지막 결과만 보이므로 하나의 `DO` 블록으로 검증한다.
-기대와 다르면 `FAIL n`으로 멈추고, 모두 맞으면 `ALL PASSED` 예외로 끝나 테스트 데이터가 롤백된다 — 이 오류가 정상이다.
-2026-12-02 운영 DB에서 통과 확인.
+`ALL PASSED`는 롤백을 위한 의도된 오류다 — 이 오류가 나오면 정상이다.
 
 ```sql
 do $verify$
@@ -91,46 +84,36 @@ declare
   v_member uuid;
   v_family uuid;
   v_category uuid;
-  n int;
+  v_before bigint;
+  v_body jsonb;
 begin
   select id, family_id into v_member, v_family
     from members where user_id is not null limit 1;
   select id into v_category
-    from categories where family_id = v_family and level = 2 limit 1;
+    from categories where family_id = v_family and level = 3 limit 1;
+  if v_category is null then
+    raise exception 'FAIL 0: no level-3 category for this family';
+  end if;
+  select coalesce(max(id), 0) into v_before from net.http_request_queue;
 
-  perform * from collect_push_batches();
-  update push_notify_cursor
-    set last_notified_at = now() - interval '10 minutes'
-    where member_id = v_member;
+  insert into transactions (id, family_id, member_id, category_id, type, amount, date)
+  values (gen_random_uuid(), v_family, v_member, v_category, 'expense', 12000, current_date);
 
-  insert into transactions (id, family_id, member_id, category_id, type, amount, date, created_at)
-  values (gen_random_uuid(), v_family, v_member, v_category, 'expense', 1000, current_date, now() - interval '3 minutes');
-  select count(*) into n from collect_push_batches() b where b.member_id = v_member and b.count = 1;
-  if n <> 1 then
-    raise exception 'FAIL 1: batch older than 2 minutes was not returned (n=%)', n;
+  select convert_from(body, 'UTF8')::jsonb into v_body
+    from net.http_request_queue where id > v_before order by id desc limit 1;
+  if v_body is null then
+    raise exception 'FAIL 1: no request queued (check vault secrets)';
+  end if;
+  if (v_body -> 'events' -> 0 ->> 'count')::int <> 1
+     or (v_body -> 'events' -> 0 -> 'item' ->> 'amount')::int <> 12000
+     or (v_body -> 'events' -> 0 -> 'item' ->> 'category') not like '% > %' then
+    raise exception 'FAIL 2: unexpected body %', v_body;
   end if;
 
-  select count(*) into n from collect_push_batches() b where b.member_id = v_member;
-  if n <> 0 then
-    raise exception 'FAIL 2: same batch returned twice (n=%)', n;
-  end if;
-
-  insert into transactions (id, family_id, member_id, category_id, type, amount, date, created_at)
-  values (gen_random_uuid(), v_family, v_member, v_category, 'expense', 1000, current_date, now() - interval '1 minute');
-  select count(*) into n from collect_push_batches() b where b.member_id = v_member;
-  if n <> 0 then
-    raise exception 'FAIL 3: transaction younger than 2 minutes was batched (n=%)', n;
-  end if;
-
-  raise exception 'ALL PASSED (this error is intentional so the test rows are rolled back)';
+  raise exception 'ALL PASSED (intentional error to roll back): %', v_body;
 end;
 $verify$;
 ```
-
-`FAIL 1`에서 n이 2 이상이면 최근 10분 안에 그 멤버의 실제 거래가 있는 경우라 몇 분 뒤 다시 실행한다.
-
-cron 확인: `select jobname, schedule, active from cron.job;` 와 `select status, return_message, start_time from cron.job_run_details order by start_time desc limit 5;` 를 실행한다. 두 작업 모두 active이고 실행 기록이 매분 `succeeded`면 정상이다. `return_message`의 `1 row`는 정상이다.
-
 
 ## 마이그레이션 파일
 
@@ -142,4 +125,5 @@ cron 확인: `select jobname, schedule, active from cron.job;` 와 `select statu
 - `003_asset_snapshots.sql` — asset_accounts, asset_snapshots 테이블 추가
 - `004_monthly_notes.sql` — monthly_notes 테이블 추가
 - `005_auth_and_rls.sql` — Supabase Auth 도입. `members.user_id`, `family_invites`, RPC 함수 추가. `anon` 권한 회수 후 `authenticated` 기반 RLS로 교체. `families.family_code` 제거
-- `006_push_notifications.sql` — `push_subscriptions`·`push_notify_cursor`, `save_push_subscription` RPC, `pg_cron`(1분)이 `dispatch_push_batches()`로 `/api/push/dispatch` 호출. URL·시크릿은 Vault. `transactions` Realtime publication 보장
+- `006_push_notifications.sql` — `push_subscriptions`·`push_notify_cursor`(007에서 제거), `save_push_subscription` RPC, `pg_cron`(1분)이 `dispatch_push_batches()`로 `/api/push/dispatch` 호출. URL·시크릿은 Vault. `transactions` Realtime publication 보장
+- `007_push_immediate.sql` — 묶음 cron 제거, `transactions` AFTER INSERT 문장 단위 트리거로 즉시 발송. 1건이면 분류·금액 포함. 새 라우트 배포 후 적용

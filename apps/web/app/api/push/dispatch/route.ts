@@ -2,14 +2,14 @@ import { NextResponse } from "next/server";
 import * as webpush from "web-push";
 import { createAdminClient } from "@/src/lib/supabase/admin";
 import {
-  dispatchBatches,
+  dispatchEvents,
   isAuthorizedDispatch,
-  parseBatches,
+  parseEvents,
   type PushSubscriptionRow,
 } from "@/src/lib/push/dispatch";
 
 /**
- * Supabase pg_cron → dispatch_push_batches() → pg_net이 1분마다(묶음이 있을 때만) 호출한다.
+ * transactions INSERT → 트리거 notify_push_on_transaction_insert() → pg_net이 호출한다.
  * proxy.ts matcher가 /api/*를 제외하므로 인가는 여기서 공유 시크릿으로 한다.
  */
 export async function POST(request: Request) {
@@ -22,8 +22,8 @@ export async function POST(request: Request) {
     return NextResponse.json({ error: "unauthorized" }, { status: 401 });
   }
 
-  const batches = parseBatches(await request.json().catch(() => null));
-  if (!batches) {
+  const events = parseEvents(await request.json().catch(() => null));
+  if (!events) {
     return NextResponse.json({ error: "invalid body" }, { status: 400 });
   }
 
@@ -38,13 +38,13 @@ export async function POST(request: Request) {
 
   const supabase = createAdminClient();
 
-  const result = await dispatchBatches(batches, {
-    async fetchRecipients(batch) {
+  const result = await dispatchEvents(events, {
+    async fetchRecipients(event) {
       const { data, error } = await supabase
         .from("push_subscriptions")
         .select("id, member_id, endpoint, p256dh, auth")
-        .eq("family_id", batch.family_id)
-        .neq("member_id", batch.member_id);
+        .eq("family_id", event.family_id)
+        .neq("member_id", event.member_id);
       if (error) throw error;
       return (data ?? []) as PushSubscriptionRow[];
     },

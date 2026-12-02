@@ -102,8 +102,9 @@ CREATE POLICY "own family data" ON {table_name} FOR ALL TO authenticated
 
 ### 푸시 발송 경로
 
-`pg_cron`(1분) → `dispatch_push_batches()` → `pg_net` → `POST /api/push/dispatch` (`x-push-secret`).
-라우트 로직은 `src/lib/push/dispatch.ts`의 순수 함수로 두고 의존성을 주입해 테스트한다.
+`transactions` INSERT → 트리거 `notify_push_on_transaction_insert()` → `pg_net` → `POST /api/push/dispatch` (`x-push-secret`).
+트리거 안의 오류는 모두 삼키고 경고만 남기므로 푸시 실패가 거래 저장을 막지 않는다.
+라우트 로직(`parseEvents`·`dispatchEvents` 등)은 `src/lib/push/dispatch.ts`의 순수 함수로 두고 의존성을 주입해 테스트한다.
 endpoint는 사용자가 저장한 값이라 `isAllowedPushEndpoint`로 주요 푸시 서비스 호스트만 허용한다(SSRF 방지) —
 새 브라우저의 푸시 서비스가 막히면 여기에 호스트를 추가한다.
 
