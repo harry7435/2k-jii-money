@@ -56,6 +56,14 @@ explain (analyze, buffers) select * from transactions where date >= '2026-10-01'
 - 12개월 이상 또는 가족 단위 대량 조회는 `.range(0, N)`을 명시 (예: `.range(0, 19999)`)
 - 테스트(소량 데이터)에선 안 걸리고 운영에서만 터지는 종류라 작성 시 의식적으로 점검
 
+## Realtime
+
+`app/home/layout.tsx`가 `useTransactionsRealtime(familyId)`(`src/lib/realtime/`)로 `transactions` 변경을 구독하고,
+`TRANSACTION_DERIVED_QUERY_KEYS`(`src/lib/constants/queryKeys.ts`)를 무효화한다. 페이로드는 쓰지 않는다.
+
+- DELETE 이벤트는 Supabase가 필터·RLS를 적용하지 않고 기본 키만 보낸다. 다른 가족의 삭제에도 무효화가 일어나지만 무해하다. 페이로드 내용을 화면에 쓰지 말 것
+- 거래에서 파생된 쿼리를 새로 만들면 `TRANSACTION_DERIVED_QUERY_KEYS`에 추가한다 — 설정의 데이터 초기화도 이 목록을 쓴다
+
 ## 인증과 RLS
 
 인증은 Supabase Auth(이메일 + 비밀번호). `members.user_id`가 `auth.users`와 1:1로 연결된다.

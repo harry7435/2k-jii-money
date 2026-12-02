@@ -12,6 +12,7 @@ import { getCurrentMembership } from "@/src/lib/supabase/queries";
 import { TABS } from "@/src/lib/constants/navigation";
 import { useSsgoiConfig } from "@/src/lib/ssgoiConfig";
 import { markHydrated } from "@/src/lib/perf/startupTiming";
+import { useTransactionsRealtime } from "@/src/lib/realtime/useTransactionsRealtime";
 
 export default function HomeLayout({
   children,
@@ -38,6 +39,9 @@ export default function HomeLayout({
     staleTime: 1000 * 60 * 5,
     refetchOnMount: "always",
   });
+
+  // 앱을 열어 둔 동안 다른 가족의 거래 변경을 바로 반영한다
+  useTransactionsRealtime(membership?.family.id);
 
   // 시작 시간 기록용: 셸의 첫 클라이언트 effect 시점을 hydration 완료로 본다
   useEffect(() => {

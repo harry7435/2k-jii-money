@@ -41,6 +41,7 @@ import {
 import { StartupTimingSection } from "@/src/components/settings/StartupTimingSection";
 import { PushNotificationSection } from "@/src/components/settings/PushNotificationSection";
 import { disablePush } from "@/src/lib/push/client";
+import { TRANSACTION_DERIVED_QUERY_KEYS } from "@/src/lib/constants/queryKeys";
 import { SettingsSkeleton } from "@/src/components/skeletons/SettingsSkeleton";
 import type { PaymentSource } from "@2k-jii-money/supabase-types";
 
@@ -111,13 +112,7 @@ export default function SettingsPage() {
       qc.invalidateQueries({ queryKey: ["categories", familyId] });
       // 카테고리를 지우면 연결된 거래·예산도 DB에서 함께 지워진다.
       // 다른 탭이 지워진 내역을 캐시에서 계속 보여주지 않도록 같이 무효화한다.
-      for (const key of [
-        "transactions",
-        "summary",
-        "transactionHistory",
-        "savingsHistory",
-        "budgets",
-      ]) {
+      for (const key of [...TRANSACTION_DERIVED_QUERY_KEYS, "budgets"]) {
         qc.invalidateQueries({ queryKey: [key, familyId] });
       }
     },
