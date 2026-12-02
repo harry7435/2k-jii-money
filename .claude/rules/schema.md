@@ -34,6 +34,9 @@
 | `create_invite()`                        | 초대 토큰 발급                             |
 | `join_family_by_invite(p_token, p_nick)` | 토큰 검증 후 멤버 등록 (`FOR UPDATE` 잠금) |
 | `reset_family_data()`                    | 거래·예산·자산·월별메모 전체 삭제          |
+| `save_push_subscription(p_endpoint, p_p256dh, p_auth)` | 푸시 구독 저장. 같은 endpoint면 호출자 소유로 옮긴다 |
+
+`collect_push_batches()`·`dispatch_push_batches()`도 `SECURITY DEFINER`지만 `pg_cron` 전용이라 어떤 역할에도 `EXECUTE`를 주지 않는다.
 
 설계 근거는 `docs/superpowers/specs/2026-08-05-web-auth-rls-design.md` 참조.
 
@@ -63,6 +66,43 @@
 | `year_month` | `VARCHAR(7)` | `YYYY-MM` 형식              |
 | `content`    | `TEXT`       | 빈 문자열 허용, 기본값 `''` |
 
+## push_subscriptions 테이블
+
+기기별 Web Push 구독 (멤버 1 : 기기 N). **RLS가 가족 단위가 아니라 본인 단위다** — endpoint와 키를 알면
+그 기기로 푸시를 보낼 수 있어서 같은 가족에게도 보이지 않게 한다. 클라이언트는 본인 행 SELECT·DELETE만,
+저장은 `save_push_subscription` RPC 전담(같은 브라우저에서 계정을 바꾸면 endpoint가 같아 소유자를 옮겨야 하는데,
+클라이언트 upsert는 RLS에 막힌다).
+
+## push_notify_cursor 테이블
+
+`(member_id PK, last_notified_at)`. 입력자별로 어디까지 알렸는지 기록한다. 클라이언트 권한 없음.
+`collect_push_batches()`가 마지막 추가 후 2분 지난 묶음을 골라 커서를 옮긴다. 커서가 없는 멤버는 `now()`로
+시작해 과거 거래가 한꺼번에 알림으로 나가지 않는다.
+
+### 묶음 발송 수동 검증 (SQL Editor)
+
+`collect_push_batches()`는 커서를 옮기므로 **트랜잭션 안에서 돌리고 ROLLBACK** 한다.
+
+```sql
+begin;
+-- 1) 커서 초기화 직후에는 과거 거래가 나오지 않아야 한다 (빈 결과)
+select * from collect_push_batches();
+-- 2) 한 멤버 커서를 10분 전으로 돌리고, 그 사이 거래가 없으면 여전히 빈 결과
+-- 3분 전 created_at으로 거래를 하나 넣으면 그 멤버 count 1이 나와야 한다
+update push_notify_cursor set last_notified_at = now() - interval '10 minutes' where member_id = '<멤버 ID>';
+insert into transactions (id, family_id, member_id, category_id, type, amount, date, created_at)
+values (gen_random_uuid(), '<가족 ID>', '<멤버 ID>', '<카테고리 ID>', 'expense', 1000, current_date, now() - interval '3 minutes');
+select * from collect_push_batches(); -- 1행, count = 1
+select * from collect_push_batches(); -- 빈 결과 (한 번만 나온다)
+-- 3) 1분 전 거래는 아직 묶음 대상이 아니다
+insert into transactions (id, family_id, member_id, category_id, type, amount, date, created_at)
+values (gen_random_uuid(), '<가족 ID>', '<멤버 ID>', '<카테고리 ID>', 'expense', 1000, current_date, now() - interval '1 minute');
+select * from collect_push_batches(); -- 빈 결과
+rollback;
+```
+
+`now()`는 트랜잭션 시작 시각으로 고정되므로 위 절차는 한 트랜잭션 안에서 결정적이다.
+
 ## 마이그레이션 파일
 
 `supabase/migrations/` 디렉토리에 순번 관리:
@@ -73,3 +113,4 @@
 - `003_asset_snapshots.sql` — asset_accounts, asset_snapshots 테이블 추가
 - `004_monthly_notes.sql` — monthly_notes 테이블 추가
 - `005_auth_and_rls.sql` — Supabase Auth 도입. `members.user_id`, `family_invites`, RPC 함수 추가. `anon` 권한 회수 후 `authenticated` 기반 RLS로 교체. `families.family_code` 제거
+- `006_push_notifications.sql` — `push_subscriptions`·`push_notify_cursor`, `save_push_subscription` RPC, `pg_cron`(1분)이 `dispatch_push_batches()`로 `/api/push/dispatch` 호출. URL·시크릿은 Vault. `transactions` Realtime publication 보장
