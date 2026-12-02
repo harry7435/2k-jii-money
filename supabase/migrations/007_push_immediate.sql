@@ -3,9 +3,15 @@
 --   반대 순서면 그 사이 요청이 400으로 거부되어 해당 알림이 빠진다.
 
 -- ─── 묶음 발송 제거 ─────────────────────────────────────────────────────────
--- 이름이 없으면 오류가 나는 cron.unschedule(text) 대신 jobid로 지운다
-SELECT cron.unschedule(jobid) FROM cron.job
-WHERE jobname IN ('push-dispatch', 'push-dispatch-log-cleanup');
+-- 이름이 없으면 오류가 나는 cron.unschedule(text) 대신 jobid로 지우고,
+-- pg_cron이 없는 프로젝트에서도 실패하지 않게 cron.job 존재를 먼저 확인한다
+DO $$
+BEGIN
+  IF to_regclass('cron.job') IS NOT NULL THEN
+    PERFORM cron.unschedule(jobid) FROM cron.job
+    WHERE jobname IN ('push-dispatch', 'push-dispatch-log-cleanup');
+  END IF;
+END $$;
 
 DROP FUNCTION IF EXISTS dispatch_push_batches();
 DROP FUNCTION IF EXISTS collect_push_batches();

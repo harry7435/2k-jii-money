@@ -91,6 +91,9 @@ begin
     from members where user_id is not null limit 1;
   select id into v_category
     from categories where family_id = v_family and level = 3 limit 1;
+  if v_category is null then
+    raise exception 'FAIL 0: no level-3 category for this family';
+  end if;
   select coalesce(max(id), 0) into v_before from net.http_request_queue;
 
   insert into transactions (id, family_id, member_id, category_id, type, amount, date)

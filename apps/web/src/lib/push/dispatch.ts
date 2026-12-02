@@ -110,7 +110,11 @@ function parseItem(item: unknown): PushItem | null | undefined {
   ) {
     return undefined;
   }
-  return item as PushItem;
+  return {
+    type: i.type as PushItem["type"],
+    amount: i.amount,
+    category: i.category,
+  };
 }
 
 export function parseEvents(body: unknown): PushEvent[] | null {

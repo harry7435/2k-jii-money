@@ -162,6 +162,17 @@ describe("parseEvents", () => {
     expect(parseEvents({ events: [rest] })).toEqual([batch]);
   });
 
+  it("item의 알 수 없는 키(memo 등)는 버린다", () => {
+    const withMemo = {
+      ...batch,
+      count: 1,
+      item: { type: "expense", amount: 1, category: "a", memo: "비밀" },
+    };
+    const [parsed] = parseEvents({ events: [withMemo] })!;
+    expect(parsed.item).toEqual({ type: "expense", amount: 1, category: "a" });
+    expect(parsed.item).not.toHaveProperty("memo");
+  });
+
   it("category가 null인 item을 받아들인다", () => {
     const one = single("expense", 1, null);
     expect(parseEvents({ events: [one] })).toEqual([one]);
