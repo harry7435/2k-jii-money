@@ -107,7 +107,7 @@ service role로 받는 사람 구독 조회 → web-push 발송 → 410/404 구�
 
 #### Realtime
 
-- `ALTER PUBLICATION supabase_realtime ADD TABLE transactions;`
+- `transactions`가 `supabase_realtime` publication에 없으면 추가한다 (`schema.sql`로 만든 프로젝트에는 이미 있어 멱등하게 처리)
 - `postgres_changes`의 INSERT·UPDATE 이벤트는 RLS를 따르므로 다른 가족의 거래는 전달되지 않는다
 - DELETE 이벤트는 RLS 필터 없이 기본 키만 담겨 전달된다. 받는 쪽은 페이로드 내용을 쓰지 않고 캐시 무효화만 한다
 
@@ -117,8 +117,9 @@ service role로 받는 사람 구독 조회 → web-push 발송 → 410/404 구�
 - `src/lib/supabase/admin.ts`(신규): `SUPABASE_SERVICE_ROLE_KEY`로 만든 service role 클라이언트. **이 라우트에서만 import한다.** 클라이언트 번들에 들어가면 안 된다(`server-only` import)
 - 묶음마다:
   1. `push_subscriptions`에서 `family_id = 묶음.family_id AND member_id <> 묶음.member_id`인 구독을 조회
-  2. 페이로드 `{ title: "가계부", body: "{nickname}님이 내역 {count}건을 추가했어요", url: "/home/transactions" }`로 `web-push.sendNotification`
-  3. 응답이 `404`·`410`이면 그 구독을 삭제, 그 밖의 오류는 `console.error`만
+  2. 페이로드 `{ title: "우리집 가계부", body: "{nickname}님이 내역 {count}건을 추가했어요", url: "/home/transactions" }`로 `web-push.sendNotification`
+  3. endpoint가 주요 푸시 서비스 호스트(`fcm.googleapis.com`, `*.push.apple.com`, `updates.push.services.mozilla.com`, `*.notify.windows.com`)가 아니면 보내지 않는다 — 클라이언트가 저장한 값이라 그대로 POST하면 SSRF가 된다
+  4. 응답이 `404`·`410`이면 그 구독을 삭제, 그 밖의 오류는 `console.error`만
 - 순수 함수로 분리해 단위 테스트한다 (`src/lib/push/` 아래)
   - `buildPushPayload(batch)` — 문구 생성, 금액 등이 들어가지 않음
   - `isExpiredSubscriptionError(err)` — 404/410 판정
@@ -130,6 +131,7 @@ service role로 받는 사람 구독 조회 → web-push 발송 → 410/404 구�
 
 - `push`: `event.data.json()`으로 `showNotification(title, { body, icon, data: { url } })`
 - `notificationclick`: 알림을 닫고, 열린 앱 창이 있으면 `focus()` 후 `navigate(url)`, 없으면 `clients.openWindow(url)`
+- `proxy.ts` matcher에서 `sw.js`를 제외한다. 가드를 타면 `/welcome` HTML이 내려가 등록이 깨진다
 - 등록은 알림을 켤 때 한다 (`navigator.serviceWorker.register("/sw.js")`). 이미 등록돼 있으면 재사용
 
 ### 4. 설정 화면 토글 — "새 내역 알림"
@@ -150,7 +152,7 @@ service role로 받는 사람 구독 조회 → web-push 발송 → 410/404 구�
 
 ### 5. Realtime 구독 — `app/home/layout.tsx`
 
-- membership으로 `familyId`가 생긴 뒤 `supabase.channel(...)`로 `transactions`의 `postgres_changes`(`event: "*"`, `filter: family_id=eq.{familyId}`)를 구독하고, 언마운트·`familyId` 변경 시 `removeChannel`
+- membership으로 `familyId`가 생긴 뒤 `supabase.channel(...)`로 `transactions`의 `postgres_changes`를 구독한다. INSERT·UPDATE는 `filter: family_id=eq.{familyId}`, DELETE는 Supabase가 필터를 지원하지 않아 필터 없이 받는다(다른 가족 삭제에도 무해한 재조회가 한 번 일어남). 언마운트, 언마운트·`familyId` 변경 시 `removeChannel`
 - 이벤트가 오면 거래에서 파생된 쿼리 키를 접두어로 무효화한다 (`["transactions", familyId]` 등 — 정확한 목록은 구현 계획에서 코드 기준으로 정리)
 - 본인이 일으킨 이벤트도 거르지 않는다. 무효화가 한 번 더 일어날 뿐이다
 - 백그라운드 복귀 시 재연결은 Supabase 클라이언트가 하고, 끊긴 사이의 변경은 React Query `refetchOnWindowFocus`가 메운다
