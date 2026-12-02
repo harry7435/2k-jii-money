@@ -81,27 +81,56 @@
 
 ### 묶음 발송 수동 검증 (SQL Editor)
 
-`collect_push_batches()`는 커서를 옮기므로 **트랜잭션 안에서 돌리고 ROLLBACK** 한다.
+SQL Editor에서 여러 문장을 실행하면 마지막 결과만 보이므로 하나의 `DO` 블록으로 검증한다.
+기대와 다르면 `FAIL n`으로 멈추고, 모두 맞으면 `ALL PASSED` 예외로 끝나 테스트 데이터가 롤백된다 — 이 오류가 정상이다.
+2026-12-02 운영 DB에서 통과 확인.
 
 ```sql
-begin;
--- 1) 커서 초기화 직후에는 과거 거래가 나오지 않아야 한다 (빈 결과)
-select * from collect_push_batches();
--- 2) 한 멤버 커서를 10분 전으로 돌리고, 그 사이 거래가 없으면 여전히 빈 결과
--- 3분 전 created_at으로 거래를 하나 넣으면 그 멤버 count 1이 나와야 한다
-update push_notify_cursor set last_notified_at = now() - interval '10 minutes' where member_id = '<멤버 ID>';
-insert into transactions (id, family_id, member_id, category_id, type, amount, date, created_at)
-values (gen_random_uuid(), '<가족 ID>', '<멤버 ID>', '<카테고리 ID>', 'expense', 1000, current_date, now() - interval '3 minutes');
-select * from collect_push_batches(); -- 1행, count = 1
-select * from collect_push_batches(); -- 빈 결과 (한 번만 나온다)
--- 3) 1분 전 거래는 아직 묶음 대상이 아니다
-insert into transactions (id, family_id, member_id, category_id, type, amount, date, created_at)
-values (gen_random_uuid(), '<가족 ID>', '<멤버 ID>', '<카테고리 ID>', 'expense', 1000, current_date, now() - interval '1 minute');
-select * from collect_push_batches(); -- 빈 결과
-rollback;
+do $verify$
+declare
+  v_member uuid;
+  v_family uuid;
+  v_category uuid;
+  n int;
+begin
+  select id, family_id into v_member, v_family
+    from members where user_id is not null limit 1;
+  select id into v_category
+    from categories where family_id = v_family and level = 2 limit 1;
+
+  perform * from collect_push_batches();
+  update push_notify_cursor
+    set last_notified_at = now() - interval '10 minutes'
+    where member_id = v_member;
+
+  insert into transactions (id, family_id, member_id, category_id, type, amount, date, created_at)
+  values (gen_random_uuid(), v_family, v_member, v_category, 'expense', 1000, current_date, now() - interval '3 minutes');
+  select count(*) into n from collect_push_batches() b where b.member_id = v_member and b.count = 1;
+  if n <> 1 then
+    raise exception 'FAIL 1: batch older than 2 minutes was not returned (n=%)', n;
+  end if;
+
+  select count(*) into n from collect_push_batches() b where b.member_id = v_member;
+  if n <> 0 then
+    raise exception 'FAIL 2: same batch returned twice (n=%)', n;
+  end if;
+
+  insert into transactions (id, family_id, member_id, category_id, type, amount, date, created_at)
+  values (gen_random_uuid(), v_family, v_member, v_category, 'expense', 1000, current_date, now() - interval '1 minute');
+  select count(*) into n from collect_push_batches() b where b.member_id = v_member;
+  if n <> 0 then
+    raise exception 'FAIL 3: transaction younger than 2 minutes was batched (n=%)', n;
+  end if;
+
+  raise exception 'ALL PASSED (this error is intentional so the test rows are rolled back)';
+end;
+$verify$;
 ```
 
-`now()`는 트랜잭션 시작 시각으로 고정되므로 위 절차는 한 트랜잭션 안에서 결정적이다.
+`FAIL 1`에서 n이 2 이상이면 최근 10분 안에 그 멤버의 실제 거래가 있는 경우라 몇 분 뒤 다시 실행한다.
+
+cron 확인: `select jobname, schedule, active from cron.job;` 와 `select status, return_message, start_time from cron.job_run_details order by start_time desc limit 5;` 를 실행한다. 두 작업 모두 active이고 실행 기록이 매분 `succeeded`면 정상이다. `return_message`의 `1 row`는 정상이다.
+
 
 ## 마이그레이션 파일
 
