@@ -37,6 +37,7 @@ import {
   getCategoriesByLevel,
   getChildCategories,
   getCategoryIdsWithDescendants,
+  isExpenseMiddleCategory,
 } from "@/src/lib/utils/categoryUtils";
 import { StartupTimingSection } from "@/src/components/settings/StartupTimingSection";
 import { PushNotificationSection } from "@/src/components/settings/PushNotificationSection";
@@ -149,6 +150,18 @@ export default function SettingsPage() {
     onSuccess: () => {
       qc.invalidateQueries({ queryKey: ["categories", familyId] });
       setRenamingCatId(null);
+    },
+  });
+
+  // 지출 중분류의 고정/변동 전환. 고정지출 대시보드는 중분류의 is_fixed로 판정한다.
+  const toggleFixedMutation = useMutation({
+    mutationFn: ({ id, isFixed }: { id: string; isFixed: boolean }) =>
+      updateCategory(id, { is_fixed: isFixed }),
+    onSuccess: () => {
+      qc.invalidateQueries({ queryKey: ["categories", familyId] });
+    },
+    onError: () => {
+      alert("고정지출 여부를 바꾸지 못했습니다. 잠시 후 다시 시도해 주세요.");
     },
   });
 
@@ -496,6 +509,30 @@ export default function SettingsPage() {
                                     />
                                   )}
                                 </button>
+                                {isExpenseMiddleCategory(middle, categories) && (
+                                  <button
+                                    onClick={() =>
+                                      toggleFixedMutation.mutate({
+                                        id: middle.id,
+                                        isFixed: !middle.is_fixed,
+                                      })
+                                    }
+                                    disabled={
+                                      toggleFixedMutation.isPending &&
+                                      toggleFixedMutation.variables?.id ===
+                                        middle.id
+                                    }
+                                    aria-pressed={!!middle.is_fixed}
+                                    aria-label={`${middle.name} 고정지출 여부`}
+                                    className={`text-[10px] px-1.5 py-0.5 rounded-full shrink-0 disabled:opacity-40 ${
+                                      middle.is_fixed
+                                        ? "bg-teal-50 text-teal-600"
+                                        : "bg-gray-100 text-gray-400"
+                                    }`}
+                                  >
+                                    {middle.is_fixed ? "고정" : "변동"}
+                                  </button>
+                                )}
                                 <button
                                   onClick={() => setRenamingCatId(middle.id)}
                                   aria-label={`${middle.name} 이름 수정`}

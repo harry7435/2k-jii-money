@@ -1,4 +1,5 @@
 import type { Category } from '@2k-jii-money/supabase-types'
+import { MAJOR_CATEGORY_TYPE_MAP } from '@/src/lib/constants/categories'
 
 export interface CategoryTreeNode extends Category {
   children: CategoryTreeNode[]
@@ -82,4 +83,11 @@ export function getCategoryIdsWithDescendants(categories: Category[], categoryId
     }
   }
   return ids
+}
+
+/** 지출 대분류 아래의 중분류인지 (고정지출 여부를 지정할 수 있는 카테고리) */
+export function isExpenseMiddleCategory(category: Category, categories: Category[]): boolean {
+  if (category.level !== 2 || !category.parent_id) return false
+  const parent = categories.find((c) => c.id === category.parent_id)
+  return parent?.level === 1 && MAJOR_CATEGORY_TYPE_MAP[parent.name] === 'expense'
 }
