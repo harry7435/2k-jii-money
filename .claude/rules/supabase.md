@@ -19,6 +19,7 @@ membership → 데이터 순으로 왕복이 직렬로 쌓인다(각각 CORS pre
 
 - `getTransactions`·`getCategories`·`getMembers`·`getPaymentSources`는 `familyId`에 `null`을
   받으면 `family_id` 필터를 생략한다. 범위는 RLS(`my_family_id()`)가 동일하게 좁힌다
+- 먼저 보내기는 문서 로드당 한 번이다. 초기화 함수가 다시 돌면 슬롯의 묶음을 재사용하고, 페이지가 커밋(`useEffect`)되면 슬롯을 닫아 이후 마운트(탭 복귀, 같은 문서의 재로그인)는 묶음을 만들지도 재사용하지도 않는다. 계정 간 오래된 데이터를 막기 위함이다
 - `take()`는 한 번만 값을 준다. 이후 리페치는 평소 경로로 간다
 - 진입 화면이 아닌 페이지에는 적용하지 않았다 — 탭 전환 시에는 `familyId`가 이미 있어 이득이 없다
 
@@ -26,7 +27,7 @@ membership → 데이터 순으로 왕복이 직렬로 쌓인다(각각 CORS pre
 
 - **DB 쿼리 자체는 1~7ms다** (`EXPLAIN ANALYZE`). `family_id` 필터 없이 RLS만으로 좁혀도 `idx_transactions_family_date`를 타고, `my_family_id()`는 Index Cond로 한 번만 평가된다. 그래서 정책을 `(select my_family_id())`로 감싸는 최적화는 필요 없었다
 - **병목은 요청 왕복이다.** Supabase의 서버 응답 대기는 단독 약 0.3~0.4초, 5개 동시 약 0.55~0.64초였다. DB가 아니라 API 계층(게이트웨이·PostgREST)에서 쓰이는 시간이고, 동시 요청이 많을수록 전부 느려진다
-- **개발 모드 수치는 부풀려진다.** StrictMode가 `useState` 초기화를 두 번 실행해 먼저 보내는 요청이 두 벌 나간다(9개 동시, 약 1.8초). 운영 빌드에서는 한 벌이다
+- **먼저 보내는 요청이 두 벌 나간 적이 있다.** `useState` 초기화 함수는 커밋되지 못하고 버려진 렌더에서 다시 실행될 수 있어, 운영 빌드에서도 요청이 두 벌 나갔다(실기기 로그 2026-12-02/03, 9개 = membership + 4×2). 개발 모드 StrictMode는 이를 더 부풀린다. 지금은 묶음을 `earlyFetch.ts`의 모듈 슬롯에 두고 문서 로드당 한 번만 만든다
 - 리전 불일치는 아니다 — Vercel은 `icn1`에서 응답하고 Supabase 왕복도 90ms대다
 - React Query 캐시를 localStorage에 저장하는 방안은 쓰지 않기로 했다. 가계부 데이터가 기기에 남는 것을 피하기 위해서다
 - 남은 후보: 첫 화면 요청 5개(membership + 조회 4개)를 RPC 하나로 합치기. 운영 기준 예상 이득이 0.2~0.4초라 보류했다

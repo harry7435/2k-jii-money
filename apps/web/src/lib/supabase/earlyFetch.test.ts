@@ -1,5 +1,10 @@
-import { describe, expect, it } from "vitest";
-import { createEarlyFetch } from "./earlyFetch";
+import { beforeEach, describe, expect, it, vi } from "vitest";
+import {
+  acquireEarlyBundle,
+  createEarlyFetch,
+  markEarlyFetchDone,
+  resetEarlyFetchSlot,
+} from "./earlyFetch";
 
 describe("createEarlyFetch", () => {
   it("먼저 보낸 요청의 결과를 돌려준다", async () => {
@@ -25,5 +30,32 @@ describe("createEarlyFetch", () => {
     });
     expect(await early.take("a")).toBe(1);
     expect(await early.take("b")).toBe(2);
+  });
+});
+
+describe("early fetch 슬롯", () => {
+  beforeEach(() => resetEarlyFetchSlot());
+
+  it("완료 전 두 번째 획득은 같은 묶음을 재사용하고 팩토리를 다시 부르지 않는다", () => {
+    const create = vi.fn(() => ({ id: 1 }));
+    const first = acquireEarlyBundle(create);
+    const second = acquireEarlyBundle(create);
+    expect(second).toBe(first);
+    expect(create).toHaveBeenCalledTimes(1);
+  });
+
+  it("완료 뒤에는 null이고 팩토리를 부르지 않는다", () => {
+    markEarlyFetchDone();
+    const create = vi.fn(() => ({ id: 1 }));
+    expect(acquireEarlyBundle(create)).toBeNull();
+    expect(create).not.toHaveBeenCalled();
+  });
+
+  it("묶음을 만든 뒤 완료 처리하면 이후 획득은 null이다", () => {
+    acquireEarlyBundle(() => ({ id: 1 }));
+    markEarlyFetchDone();
+    const create = vi.fn(() => ({ id: 2 }));
+    expect(acquireEarlyBundle(create)).toBeNull();
+    expect(create).not.toHaveBeenCalled();
   });
 });
