@@ -54,3 +54,11 @@ MAJOR_CATEGORY_TYPE_MAP: { '수입': 'income', '저축': 'savings', '지출': 'e
 - 삭제 가능 여부는 `is_default`로만 가른다 (기본 항목은 삭제 불가, 직접 추가한 항목만 삭제). 예전에는 "기본 트리에 없는 이름의 중분류"를 구항목으로 보고 삭제 버튼을 붙였는데, 이름을 바꿀 수 있게 되면서 이름 기반 판정은 쓸 수 없어 제거했다
 - **삭제 전에 연결된 내역 건수를 세어 확인창에 보여준다** (`confirmAndDeleteCategory`). `categories`를 지우면 하위 카테고리·거래·예산이 `ON DELETE CASCADE`로 함께 지워지고 되돌릴 수 없기 때문. 건수는 `getCategoryIdsWithDescendants`로 하위까지 모은 ID에 대해 `countTransactionsByCategories`로 센다. 건수 조회가 실패하면 삭제하지 않는다. 삭제 버튼을 새로 만들 때 `deleteCatMutation.mutate`를 직접 부르지 말 것
 - 기본 트리(`DEFAULT_CATEGORY_TREE`)에는 특정인 이름을 넣지 않는다. 가입하는 모든 가족에게 복사되는 값이다
+
+## 고정지출 지정
+
+고정/변동 판정은 **중분류(level 2)의 `is_fixed`** 기준이다 (`FixedVsVariableExpense`, `findMiddleCategory`).
+
+- 설정 화면의 지출 중분류 행에 있는 `고정`/`변동` 칩을 눌러 바꾼다 (`toggleFixedMutation` → `updateCategory`)
+- 소분류·수입·저축에는 칩이 없다. `isExpenseMiddleCategory`가 지출 대분류 아래의 중분류만 통과시킨다
+- 001 마이그레이션 이전부터 있던 가족은 기본 고정 항목(주거·통신·금융지출)도 `is_fixed = false`일 수 있다. 이 칩으로 바로잡는다
