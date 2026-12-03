@@ -1,4 +1,5 @@
 import { createClient } from "./client";
+import { fetchAllPages } from "./fetchAllPages";
 import { v4 as uuidv4 } from "uuid";
 import { monthDateRange, getCurrentYearMonth } from "../utils/formatters";
 import {
@@ -535,17 +536,19 @@ export async function getTransactionHistory(
   const oldestYM = `${oldestY}-${oldestM}`;
   const { from } = monthDateRange(oldestYM);
   const { to } = monthDateRange(getCurrentYearMonth());
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  const { data, error } = await (supabase as any)
-    .from("transactions")
-    .select()
-    .eq("family_id", familyId)
-    .gte("date", from)
-    .lt("date", to)
-    .order("date", { ascending: true })
-    .range(0, 19999);
-  if (error) throw error;
-  return (data ?? []) as Transaction[];
+  // Max rows(1000) 상한 때문에 페이지로 나눠 받는다. id는 페이지 경계의 tie-breaker.
+  return fetchAllPages<Transaction>((rangeFrom, rangeTo) =>
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    (supabase as any)
+      .from("transactions")
+      .select()
+      .eq("family_id", familyId)
+      .gte("date", from)
+      .lt("date", to)
+      .order("date", { ascending: true })
+      .order("id")
+      .range(rangeFrom, rangeTo),
+  );
 }
 
 export async function addTransaction(params: {
@@ -889,22 +892,23 @@ export async function getAssetSnapshotHistory(
   toYearMonth: string,
 ): Promise<AssetSnapshot[]> {
   const supabase = createClient();
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  const { data, error } = await (supabase as any)
-    .from("asset_snapshots")
-    .select()
-    .eq("family_id", familyId)
-    .gte("year_month", fromYearMonth)
-    .lte("year_month", toYearMonth)
-    .order("year_month")
-    .range(0, 19999);
-  if (error) throw error;
-  return (data ?? []) as AssetSnapshot[];
+  return fetchAllPages<AssetSnapshot>((rangeFrom, rangeTo) =>
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    (supabase as any)
+      .from("asset_snapshots")
+      .select()
+      .eq("family_id", familyId)
+      .gte("year_month", fromYearMonth)
+      .lte("year_month", toYearMonth)
+      .order("year_month")
+      .order("id")
+      .range(rangeFrom, rangeTo),
+  );
 }
 
 /**
  * 자산 탭의 저축 추이용. 거래 전체가 아니라 type='savings'만 가져온다.
- * 다월 조회라 PostgREST 기본 1000행 제한을 넘길 수 있어 range를 명시.
+ * 다월 조회라 서버 Max rows(1000)를 넘길 수 있어 `fetchAllPages`로 나눠 받는다.
  */
 export async function getSavingsHistory(
   familyId: string,
@@ -914,18 +918,19 @@ export async function getSavingsHistory(
   const supabase = createClient();
   const { from } = monthDateRange(fromYearMonth);
   const { to } = monthDateRange(toYearMonth);
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  const { data, error } = await (supabase as any)
-    .from("transactions")
-    .select()
-    .eq("family_id", familyId)
-    .eq("type", "savings")
-    .gte("date", from)
-    .lt("date", to)
-    .order("date", { ascending: true })
-    .range(0, 19999);
-  if (error) throw error;
-  return (data ?? []) as Transaction[];
+  return fetchAllPages<Transaction>((rangeFrom, rangeTo) =>
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    (supabase as any)
+      .from("transactions")
+      .select()
+      .eq("family_id", familyId)
+      .eq("type", "savings")
+      .gte("date", from)
+      .lt("date", to)
+      .order("date", { ascending: true })
+      .order("id")
+      .range(rangeFrom, rangeTo),
+  );
 }
 
 // ─── 푸시 구독 ───────────────────────────────────────────────────────────────

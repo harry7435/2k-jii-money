@@ -54,7 +54,10 @@ explain (analyze, buffers) select * from transactions where date >= '2026-10-01'
 
 - Supabase REST(PostgREST)는 **기본 1000행** limit이 걸려 있다
 - 단일 월(< 1000행)은 무방하지만, 다월/히스토리 조회는 누락 가능
-- 12개월 이상 또는 가족 단위 대량 조회는 `.range(0, N)`을 명시 (예: `.range(0, 19999)`)
+- 프로젝트 API 설정 Max rows(기본 1000)가 서버 상한이라 `.range(0, 19999)`로도 1000행을 넘지 못한다 (2026-12-03 추이 화면 10~12월이 0으로 보인 원인)
+- 다월·가족 단위 조회는 `fetchAllPages`(`src/lib/supabase/fetchAllPages.ts`)로 1000행씩 나눠 받는다
+- 정렬에 `id` tie-breaker를 붙인다 — 페이지 경계에서 행이 겹치거나 빠지지 않게 한다
+- Max rows를 1000 아래로 낮추면 `PAGE_SIZE`도 함께 낮춘다
 - 테스트(소량 데이터)에선 안 걸리고 운영에서만 터지는 종류라 작성 시 의식적으로 점검
 
 ## Realtime
