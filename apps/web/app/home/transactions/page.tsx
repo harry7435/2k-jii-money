@@ -42,7 +42,11 @@ import {
 } from "@/src/components/transactions/TransactionFilterPanel";
 import { TransactionsSkeleton } from "@/src/components/skeletons/TransactionsSkeleton";
 import { markDataReady } from "@/src/lib/perf/startupTiming";
-import { createEarlyFetch } from "@/src/lib/supabase/earlyFetch";
+import {
+  acquireEarlyBundle,
+  createEarlyFetch,
+  markEarlyFetchDone,
+} from "@/src/lib/supabase/earlyFetch";
 import type { Transaction } from "@2k-jii-money/supabase-types";
 
 function parseFilter(
@@ -86,9 +90,10 @@ function TransactionsPageInner() {
   // 앱을 처음 열면 familyId는 membership 응답이 와야 생긴다. 그때까지 기다렸다가 조회를
   // 시작하면 왕복이 직렬로 쌓이므로, familyId 없이(RLS 범위로) 먼저 보내 두고 아래
   // queryFn들이 이어받는다. 탭 전환처럼 familyId가 이미 있으면 보내지 않는다.
+  // 버려진 렌더에서 초기화 함수가 다시 돌아도 요청이 두 벌 나가지 않게 모듈 슬롯에서 받는다.
   const [early] = useState(() => {
     if (typeof window === "undefined" || familyId) return null;
-    return {
+    return acquireEarlyBundle(() => ({
       yearMonth,
       requests: createEarlyFetch({
         transactions: getTransactions(null, yearMonth),
@@ -96,8 +101,14 @@ function TransactionsPageInner() {
         members: getMembers(null),
         paymentSources: getPaymentSources(null),
       }),
-    };
+    }));
   });
+
+  // 커밋된 뒤에는 슬롯을 닫는다. 이후 마운트(탭 복귀, 같은 문서의 재로그인)는 묶음을 만들지도
+  // 재사용하지도 않는다. 이 컴포넌트는 위 state로 자기 묶음을 계속 쥐고 있다.
+  useEffect(() => {
+    markEarlyFetchDone();
+  }, []);
 
   const {
     data: transactions = [],
