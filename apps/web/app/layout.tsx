@@ -6,6 +6,7 @@ import "./globals.css";
 import { Providers } from "@/src/lib/providers";
 
 const CLARITY_PROJECT_ID = process.env.NEXT_PUBLIC_CLARITY_PROJECT_ID;
+const SUPABASE_URL = process.env.NEXT_PUBLIC_SUPABASE_URL;
 
 const geist = Geist({ variable: "--font-geist", subsets: ["latin"] });
 
@@ -22,6 +23,13 @@ export default function RootLayout({
   return (
     <html lang="ko">
       <head>
+        {/*
+          첫 화면 조회는 hydration이 끝나야 출발하므로, 그 전에 Supabase 연결(DNS·TLS)을 맺어 둔다.
+          supabase-js의 fetch는 쿠키 없는 CORS 요청이라 crossOrigin을 붙여야 이 연결을 재사용한다.
+        */}
+        {SUPABASE_URL && (
+          <link rel="preconnect" href={SUPABASE_URL} crossOrigin="" />
+        )}
         <link rel="preconnect" href="https://fonts.googleapis.com" />
         <link
           rel="preconnect"
