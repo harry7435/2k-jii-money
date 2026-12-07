@@ -79,6 +79,16 @@ export default async function proxy(request: NextRequest) {
   // 데이터는 어차피 RLS가 막는다.
   if (isPathIn(pathname, ["/home"])) return response;
 
+  // 루트(/)도 같은 이유로 소속 확인 없이 홈으로 보낸다. 브라우저에서 주소만 치고 들어오면
+  // 여기를 거치는데, RPC까지 기다리면 첫 HTML 전에 Supabase 왕복이 하나 더 붙는다.
+  // 가족이 없으면 home/layout.tsx가 받는다.
+  if (pathname === "/") {
+    const url = request.nextUrl.clone();
+    url.pathname = "/home/transactions";
+    url.search = "";
+    return NextResponse.redirect(url);
+  }
+
   // 로그인 상태 — 가족 소속 여부로 갈린다.
   const { data: familyId } = await supabase.rpc("my_family_id");
   const hasFamily = Boolean(familyId);

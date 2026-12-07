@@ -60,8 +60,9 @@ function WelcomeForm() {
       return;
     }
 
-    // middleware가 가족 소속 여부를 보고 /home 또는 /family-setup으로 보낸다.
-    router.replace(next ?? "/");
+    // proxy.ts가 가족 소속 여부를 보고 가족이 있으면 /home으로 보낸다. "/"는 소속 확인 없이
+    // /home으로 가므로 쓰지 않는다. 막 가입한 사용자가 "가족 없음" 화면을 한 번 더 거치게 된다.
+    router.replace(next ?? "/family-setup");
     router.refresh();
   }
 
